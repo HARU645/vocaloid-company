@@ -23,6 +23,7 @@ export class FakeEngine implements Engine {
   // 실제 어댑터의 chooseMode처럼, 역할에서 왔든 입력에서 왔든 위험 단계 모드는 start에서 거절한다.
   readonly dangerousModes = new Set(["full-access", "bypassPermissions"]);
   available = true;
+  steerDelivery: "applied" | "queued" = "applied";
   statusCalls = 0;
   private next = 1;
 
@@ -64,9 +65,9 @@ export class FakeEngine implements Engine {
     return { ok: true, mode: mode ?? "auto" };
   }
 
-  async steer(jobId: string, text: string): Promise<{ delivery: "applied" }> {
+  async steer(jobId: string, text: string): Promise<{ delivery: "applied" | "queued" }> {
     this.get(jobId).steers.push(text);
-    return { delivery: "applied" };
+    return { delivery: this.steerDelivery };
   }
 
   async cancel(jobId: string): Promise<void> {
