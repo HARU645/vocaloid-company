@@ -61,6 +61,12 @@ function check(value: string): void {
       `"${value}"는 도메인 이름 형식에 맞지 않습니다. 조각마다 영문 소문자, 숫자, 하이픈 1~63자(하이픈으로 시작하거나 끝나지 않음), 전체 ${MAX_DOMAIN_LENGTH}자 이하로 적으세요.`,
     );
   }
+  // 마지막 조각에 숫자가 섞이면 IP 주소로 해석될 수 있다(예: 192.0.2.0x1 → 192.0.2.1, 2026-12-15 GPT 검토).
+  if (!/^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(labels.at(-1) ?? "")) {
+    reject(
+      `"${value}"의 마지막 조각(최상위 도메인)이 영문자가 아니라서 IP 주소로 해석될 수 있습니다. com, org처럼 영문자로 끝나는 도메인 이름을 적으세요.`,
+    );
+  }
 }
 
 export function parseDomains(input: readonly string[] | undefined): NetworkGrant {

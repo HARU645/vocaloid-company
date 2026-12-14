@@ -28,6 +28,15 @@ async function role(name: string, provider: string) {
 }
 
 describe("assign", () => {
+  it("1·2절: 개수 상한은 정규화·중복 제거 뒤에 본다 (2026-12-15 개정)", async () => {
+    const { isError, data } = await call("assign", {
+      ...claude,
+      network: { domains: Array(21).fill("a.com") },
+    });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject({ network: { domains: ["a.com"] } });
+  });
+
   it.each([
     { name: "생략", input: {}, expected: offline },
     { name: "빈 배열", input: { network: offline }, expected: offline },
@@ -42,8 +51,8 @@ describe("assign", () => {
     },
   );
 
-  it.each([{ domains: "a.com" }, { domains: [123] }, { domains: Array(21).fill("a.com") }])(
-    "1절: 잘못된 형식 또는 중복 포함 20개 초과 입력 %j을 시작 전에 거절한다",
+  it.each([{ domains: "a.com" }, { domains: [123] }])(
+    "1절: 잘못된 형식 입력 %j을 시작 전에 거절한다",
     async (network) => {
       expect((await call("assign", { ...claude, network })).isError).toBe(true);
       expect(engine.startCalls).toBe(0);

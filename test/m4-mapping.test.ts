@@ -6,6 +6,7 @@ import {
   networkLabelValue,
   planWorker,
   readNetworkLabel,
+  steerRefusal,
   toPaseoProvider,
   unsupervisedModeRefusal,
   WORKER_PROVIDERS,
@@ -136,5 +137,32 @@ describe("unsupervisedModeRefusal", () => {
     ["codex", "constructor"],
   ])("6.5절: %s의 %s 모드는 통과한다", (provider, mode) => {
     expect(unsupervisedModeRefusal(provider, mode)).toBeNull();
+  });
+});
+
+describe("steerRefusal (2026-12-15 GPT 검토)", () => {
+  it("잠금 설정으로 시작한 일은 통과한다", () => {
+    expect(
+      steerRefusal({
+        provider: "vc-codex",
+        labels: { [NETWORK_LABEL_KEY]: "" },
+        currentModeId: "auto",
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    [
+      "기본 공급자",
+      { provider: "codex", labels: { [NETWORK_LABEL_KEY]: "" }, currentModeId: "auto" },
+    ],
+    ["네트워크 라벨 없음", { provider: "vc-codex", labels: {}, currentModeId: "auto" }],
+    ["Gemini", { provider: "antigravity", labels: {}, currentModeId: "default" }],
+    [
+      "자동 승인 모드",
+      { provider: "vc-codex", labels: { [NETWORK_LABEL_KEY]: "" }, currentModeId: "auto-review" },
+    ],
+  ])("%s는 거절한다", (_name, agent) => {
+    expect(steerRefusal(agent)).toMatch(/\S/);
   });
 });

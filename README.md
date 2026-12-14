@@ -56,8 +56,9 @@ claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-com
 - `codex`에는 도메인을 미리 열 수 없다. 도메인을 넣으면 거절한다. 샌드박스 안의 셸에는 인터넷이 없다.
 - 열어 준 것 밖의 요청(Claude의 셸·웹 검색·다른 도메인, Codex의 샌드박스 밖 실행)은 거절하지 않고 승인 요청이 된다. 일은 `needs_permission`으로 멈추고, 하루가 Paseo 앱에서 승인하거나 거절한다. 지휘자는 승인할 수 없다.
 - 권한 요청을 사람 대신 자동으로 승인하는 모드(Codex `auto-review`, Claude `auto`)는 거절한다.
+- 잠금 설정 없이 시작한 작업(M4 이전 작업)에는 `steer`를 보낼 수 없다. 새로 맡긴다.
 
-출력의 `network`는 그 일꾼에게 실제로 열어 준 도메인이다. `{"domains": []}`는 인터넷 꺼짐, `null`은 M4 이전에 맡긴 일이라 기록이 없다는 뜻이다.
+출력의 `network`는 맡길 때 미리 열어 준 도메인이다. 그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않는다. `{"domains": []}`는 미리 연 도메인이 없다는 뜻, `null`은 M4 이전에 맡긴 일이라 기록이 없다는 뜻이다.
 
 | 도구 | `network`가 나오는 위치 |
 | --- | --- |

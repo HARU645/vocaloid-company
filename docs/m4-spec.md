@@ -41,7 +41,7 @@
 
 - `network`를 생략하거나 `domains`가 빈 배열이면 인터넷은 꺼진다.
 - `domains`는 문자열 배열, 최대 20개.
-- zod 형식 검증(배열, 문자열, 개수)은 입력 스키마에서 하고, 내용 검증은 2절의 `parseDomains`가 한다.
+- zod 형식 검증(배열, 문자열)은 입력 스키마에서 하고, 개수와 내용 검증은 2절의 `parseDomains`가 한다. 개수를 스키마에서 보면 `assign_many` 호출 전체가 실패하기 때문이다(2026-12-15 개정).
 
 ## 2. 도메인 검증 (`src/network/domains.ts`)
 
@@ -63,6 +63,7 @@ export function parseDomains(input: readonly string[] | undefined): NetworkGrant
 | 4 | 점으로 나눈 조각이 2개 미만 | 거절 (`localhost`, `com` 등) |
 | 5 | 모든 조각이 숫자만 (IPv4 모양) | 거절. "IP 주소 미지원" |
 | 6 | 조각마다 `[a-z0-9-]` 1~63자, `-`로 시작하거나 끝나지 않음. 전체 253자 이하 | 아니면 거절 |
+| 7 | 마지막 조각이 영문자 2~63자 또는 `xn--` 퍼니코드가 아님 | 거절. IP 주소로 해석될 수 있음(`192.0.2.0x1` → `192.0.2.1`, 2026-12-15 개정) |
 
 - 개수가 `MAX_DOMAINS`를 넘으면(정규화·중복 제거 뒤) 거절.
 - `input`이 `undefined`면 `{ domains: [] }`.
@@ -166,6 +167,11 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
 - `readNetworkLabel(labels: Record<string, string> | undefined): NetworkGrant | null`: 키가 없으면 `null`, 빈 문자열이면 `{domains: []}`, 아니면 `,`로 나눈 배열.
 - `withCancelledLabel` 등 라벨을 다시 쓰는 곳은 기존 라벨 전체를 함께 보내므로 네트워크 라벨도 남는다. 이 성질을 테스트한다.
 - `status`, `result`는 스냅샷 라벨에서 `network`를 읽는다.
+
+### 6.6 steer 거절 (2026-12-15 개정)
+
+- `steerRefusal(agent)`: Paseo 공급자가 일꾼 전용 이름이 아니거나, 네트워크 라벨이 없거나, 현재 모드가 자동 승인 모드면 거절 사유를 돌린다. M4 이전 작업과 기본 공급자로 만든 작업은 잠금 없이 돌았으므로 새 턴을 열지 않는다.
+- `steer`는 이 사유가 있으면 `EngineError("invalid_input")`을 던지고 메시지를 보내지 않는다.
 
 ### 6.5 자동 승인 모드 거절
 

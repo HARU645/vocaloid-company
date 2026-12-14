@@ -63,6 +63,8 @@ describe("parseDomains", () => {
     "com",
     "1.2.3.4",
     "12.34",
+    "192.0.2.0x1",
+    "abc.123",
     "a..com",
     "a_b.com",
     "-a.com",

@@ -236,3 +236,20 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
   }
   return { ok: false, reason: providerRefusal(provider) };
 }
+
+/**
+ * steer로 다시 돌려도 되는 일인지 본다. 거절 사유 또는 null.
+ * M4 이전에 맡긴 일과 기본 공급자로 만든 일은 잠금 설정 없이 돌았으므로, 새 턴을 열면 절대 선을 지킬 수 없다.
+ */
+export function steerRefusal(agent: {
+  provider: string;
+  labels?: Record<string, string> | undefined;
+  currentModeId?: string | null | undefined;
+}): string | null {
+  const provider = fromPaseoProvider(agent.provider);
+  const locked =
+    toPaseoProvider(provider) === agent.provider && readNetworkLabel(agent.labels) !== null;
+  const mode = agent.currentModeId ?? null;
+  if (locked && (mode === null || unsupervisedModeRefusal(provider, mode) === null)) return null;
+  return "이 작업은 인터넷 잠금 설정 없이 시작된 작업(M4 이전 작업 등)이라 지시를 덧붙일 수 없습니다. 같은 지시로 새로 맡기세요.";
+}

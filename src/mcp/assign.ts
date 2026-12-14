@@ -9,7 +9,7 @@ export const networkInput = z
   .object({
     domains: z
       .array(z.string())
-      .max(MAX_DOMAINS)
+      // 개수 상한은 parseDomains가 정규화 뒤에 검사한다. 스키마에서 걸면 assign_many 전체가 실패한다.
       .describe(`열어 줄 도메인 이름 목록. 최대 ${MAX_DOMAINS}개. 빈 배열이면 인터넷 꺼짐`),
   })
   .optional()

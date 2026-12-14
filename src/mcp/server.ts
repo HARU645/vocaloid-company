@@ -43,7 +43,7 @@ const { role, provider, model, thinking, mode, title } = assignItemShape;
 const sameWorkerSchema = z.object({ role, provider, model, thinking, mode });
 
 const NETWORK_OUTPUT =
-  "network.domains는 그 일꾼에게 열어 준 도메인이고, 빈 배열은 인터넷 꺼짐, null은 M4 이전 작업이라 기록 없음이다.";
+  "network.domains는 맡길 때 미리 열어 준 도메인이고(그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않음), 빈 배열은 미리 연 도메인 없음, null은 M4 이전 작업이라 기록 없음이다.";
 
 const jobIdInput = z.object({
   job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),

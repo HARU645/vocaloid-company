@@ -27,6 +27,7 @@ import {
   planWorker,
   providerRefusal,
   readNetworkLabel,
+  steerRefusal,
   toCapabilities,
   toJobState,
   toPaseoProvider,
@@ -110,6 +111,8 @@ export class PaseoEngine implements Engine {
 
   async steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }> {
     const agent = await this.snapshot(jobId);
+    const refusal = steerRefusal(agent);
+    if (refusal !== null) throw new EngineError("invalid_input", refusal);
     const client = this.client;
     if (!client) throw unavailable(this.url);
     return this.call(async () => {

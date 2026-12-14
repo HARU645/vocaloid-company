@@ -108,11 +108,18 @@ export async function waitForJobs(
           }
         }),
       );
-      const finished = results.filter((r): r is NonNullable<typeof r> => r !== null);
+      // status와 result 사이에 steer로 다시 돌기 시작한 일은 result의 상태로 다시 나눈다.
+      const settled = results.filter((r): r is NonNullable<typeof r> => r !== null);
+      const finished = settled.filter((r) => TERMINAL.has(r.state));
+      const reattention = settled.filter((r) => r.state === "needs_permission");
+      const rerunning = settled.filter((r) => r.state === "running").map((r) => r.job_id);
       return {
         finished,
-        needs_attention: attention.map((s) => ({ job_id: s.jobId, state: "needs_permission" })),
-        still_running: running,
+        needs_attention: [
+          ...attention.map((s) => s.jobId),
+          ...reattention.map((r) => r.job_id),
+        ].map((job_id) => ({ job_id, state: "needs_permission" as const })),
+        still_running: [...running, ...rerunning],
         unknown,
         timed_out: finished.length === 0 && attention.length === 0 && running.length > 0,
       };
