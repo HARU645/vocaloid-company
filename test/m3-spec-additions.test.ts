@@ -61,7 +61,14 @@ describe("gather", () => {
       waitPollMs: 250,
       waitMaxSeconds: 3,
     });
-    jobId = (await engine.start({ provider: "codex", prompt: "검토", cwd: process.cwd() })).jobId;
+    jobId = (
+      await engine.start({
+        provider: "codex",
+        prompt: "검토",
+        cwd: process.cwd(),
+        network: { domains: [] },
+      })
+    ).jobId;
   });
 
   it.each(["running", "needs_permission", "failed"] as const)(
@@ -69,7 +76,13 @@ describe("gather", () => {
     async (state) => {
       engine.finish(jobId, "```findings\n[]\n```");
       const error = state === "failed" ? "실행 실패" : null;
-      vi.spyOn(engine, "result").mockResolvedValue({ jobId, state, text: null, error });
+      vi.spyOn(engine, "result").mockResolvedValue({
+        jobId,
+        state,
+        text: null,
+        error,
+        network: null,
+      });
 
       expect(await call("gather", { job_ids: [jobId] })).toMatchObject({
         isError: false,

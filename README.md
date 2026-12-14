@@ -1,12 +1,12 @@
 # vocaloid-company
 
-Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GPT가 지휘자가 되어, PC에서 도는 Claude Code, Codex, Gemini 일꾼에게 역할을 나눠 일을 맡긴다.
+Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GPT가 지휘자가 되어, PC에서 도는 Claude Code, Codex 일꾼에게 역할을 나눠 일을 맡긴다. Gemini 일꾼은 v1에서 거절한다.
 
 - 역할(모델, 권한, 지시문, 지휘용 메모)을 정해 두고 맡기기
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M3(같은 일 여러 명, 결과 위치별 묶기)까지 구현하고 실제 동작을 확인했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 구현하고 실제 동작을 확인했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -31,15 +31,97 @@ claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-com
 | 도구 | 하는 일 |
 | --- | --- |
 | `roles` | 역할 목록과 지휘용 메모(`when_to_use`), 잘못된 역할 파일과 이유, 읽은 폴더 |
-| `assign` | 일꾼 하나에게 일을 맡기고 바로 작업 ID를 돌려준다. `role`과 `provider` 중 하나만 넣는다 |
+| `assign` | 일꾼 하나에게 일을 맡기고 바로 작업 ID를 돌려준다. `role`과 `provider` 중 하나만 넣는다. `network.domains`로 열 도메인을 정한다 |
 | `assign_many` | 서로 다른 일 1~10개를 동시에 맡긴다. 한 항목이 실패해도 나머지는 시작한다 |
 | `wait` | 맡긴 일 중 하나라도 끝나면 답변과 함께 돌아온다. 한 번에 최대 45초 |
 | `assign_same` | 같은 지시를 일꾼 2~5명에게 맡긴다. 지시 끝에 지적 목록 형식(```findings JSON 블록)을 붙인다 |
 | `gather` | 맡긴 일이 전부 끝날 때까지 기다린 뒤 지적을 같은 위치(같은 파일, 3줄 이내)끼리 묶어 몇 명이 짚었는지와 함께 돌려준다. 형식을 어긴 답변은 원문으로 따로 준다 |
-| `status` | 상태(running, needs_permission, done, failed, cancelled)와 공급자 능력 |
+| `status` | 상태(running, needs_permission, done, failed, cancelled), 공급자 능력, 연 도메인(`network`) |
 | `result` | 끝난 일의 마지막 답변. 기다리지 않는다 |
 | `steer` | 진행 중인 일에 지시를 덧붙인다 |
 | `cancel` | 진행 중인 일을 중단한다 |
+
+## 작업별 인터넷
+
+인터넷은 기본으로 꺼져 있다. `assign`, `assign_many`의 항목, `assign_same`(최상위 한 개, 모든 일꾼에 같은 값)에 `network`를 넣어 작업마다 연다.
+
+```json
+"network": { "domains": ["docs.python.org", "github.com"] }
+```
+
+- `network`를 생략하거나 `domains`가 빈 배열이면 인터넷은 꺼진다.
+- 도메인 이름만 받는다. 최대 20개. 대문자, 앞뒤 공백, 끝의 점은 정리하고 같은 값은 하나로 합친다.
+- 웹 전체(`*`, `*.com`), 와일드카드(`*.python.org`), 주소(`https://a.com`, `a.com/path`, `a.com:443`), IP 주소, `localhost`는 `invalid_network`로 거절한다. 일꾼은 모두 파일을 쓸 수 있어서 웹 전체 접근을 함께 주지 않는다.
+- 도메인을 미리 열 수 있는 공급자는 `claude`뿐이다. 웹 읽기 도구(`WebFetch`)로 그 도메인을 승인 없이 읽는다.
+- `codex`에는 도메인을 미리 열 수 없다. 도메인을 넣으면 거절한다. 샌드박스 안의 셸에는 인터넷이 없다.
+- 열어 준 것 밖의 요청(Claude의 셸·웹 검색·다른 도메인, Codex의 샌드박스 밖 실행)은 거절하지 않고 승인 요청이 된다. 일은 `needs_permission`으로 멈추고, 하루가 Paseo 앱에서 승인하거나 거절한다. 지휘자는 승인할 수 없다.
+- 권한 요청을 사람 대신 자동으로 승인하는 모드(Codex `auto-review`, Claude `auto`)는 거절한다.
+- 잠금 설정 없이 시작한 작업(M4 이전 작업)에는 `steer`를 보낼 수 없다. 새로 맡긴다.
+
+출력의 `network`는 맡길 때 미리 열어 준 도메인이다. 그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않는다. `{"domains": []}`는 미리 연 도메인이 없다는 뜻, `null`은 M4 이전에 맡긴 일이라 기록이 없다는 뜻이다.
+
+| 도구 | `network`가 나오는 위치 |
+| --- | --- |
+| `assign` | 최상위 |
+| `assign_many`, `assign_same` | `results[]`의 성공 항목 |
+| `status`, `result` | 최상위 |
+| `wait` | `finished[]` 항목 |
+| `gather` | `workers[]` 항목 |
+
+## 일꾼 전용 공급자
+
+서버는 일꾼을 Paseo의 기본 공급자가 아니라 일꾼 전용 공급자로 돌린다. 지휘자와 역할 파일은 `codex`, `claude`를 쓰고, 서버가 Paseo에 보낼 때 `codex`는 `vc-codex`로, `claude`는 `vc-claude`로 바꾼다. 상태 출력의 `provider`는 다시 `codex`, `claude`로 보인다.
+
+전용 공급자는 MCP 서버와 플러그인이 없는 별도 설정 폴더를 쓴다. 기본 공급자로 돌리면 하루의 전역 설정에 있는 MCP 서버와 플러그인이 일꾼에게 그대로 넘어가기 때문이다.
+
+`~/.paseo/config.json`의 `agents.providers`에 두 항목이 있어야 한다. `label`은 Paseo 앱에 보일 이름이다. `%USERPROFILE%` 자리에는 실제 홈 폴더 경로를 적는다.
+
+```json
+{
+  "agents": {
+    "providers": {
+      "vc-codex": {
+        "extends": "codex",
+        "label": "Codex (vocaloid-company)",
+        "env": { "CODEX_HOME": "%USERPROFILE%\\.vocaloid-company\\worker-homes\\codex" },
+        "paseoTools": { "enabled": false }
+      },
+      "vc-claude": {
+        "extends": "claude",
+        "label": "Claude (vocaloid-company)",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "%USERPROFILE%\\.vocaloid-company\\worker-homes\\claude",
+          "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+        },
+        "paseoTools": { "enabled": false }
+      }
+    }
+  }
+}
+```
+
+- `paseoTools.enabled: false`: Paseo가 일꾼에게 자기 도구(에이전트 만들기, 터미널 등)를 주지 않게 한다.
+- `ENABLE_CLAUDEAI_MCP_SERVERS: "false"`: claude.ai 계정에 붙인 커넥터(Gmail, Slack, Drive 등)를 일꾼에게 주지 않는다.
+
+전용 Codex 폴더에는 `config.toml`을 두고 아래 두 설정만 넣는다. 첫째가 없으면 작업 폴더에 쓰지 못하고, 둘째가 없으면 ChatGPT 앱 커넥터가 일꾼에게 보인다(2026-12-14 실측).
+
+```toml
+[windows]
+sandbox = "elevated"
+
+[features]
+apps = false
+```
+
+두 폴더에는 MCP 서버와 플러그인을 넣지 않는다. 폴더마다 로그인을 한 번 한다. `claude`가 열리면 `/login`을 입력한다.
+
+```powershell
+$env:CODEX_HOME = "$env:USERPROFILE\.vocaloid-company\worker-homes\codex"; codex login
+$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.vocaloid-company\worker-homes\claude"; claude
+```
+
+- 전용 공급자가 없으면 `assign`은 "Paseo에 일꾼용 공급자 vc-codex(또는 vc-claude)가 없습니다"로 거절하고, `roles`는 그 역할을 `invalid`에 넣는다.
+- Gemini(`antigravity`)는 v1에서 거절한다. 웹 검색을 끌 수 없고 파일 쓰기를 가둘 수 없기 때문이다(2026-12-14 실측, [docs/paseo-notes.md](docs/paseo-notes.md)).
 
 ## 역할
 
@@ -58,11 +140,13 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 
 | 필드 | 필수 | 내용 |
 | --- | --- | --- |
-| `provider` | 예 | `codex`, `claude`, `antigravity`(Gemini) |
+| `provider` | 예 | `codex`, `claude`. `antigravity`(Gemini)는 v1에서 거절된다 |
 | `when_to_use` | 예 | 지휘자가 역할을 고를 때 읽는 메모 |
 | `model` | 아니오 | 생략하면 공급자 기본 모델 |
 | `thinking` | 아니오 | 사고 수준. 생략하면 공급자 기본값 |
-| `mode` | 아니오 | 권한 모드. 생략하면 파일 수정은 되고 위험 단계는 아닌 모드. 위험 단계 모드는 거절된다 |
+| `mode` | 아니오 | 권한 모드. 생략하면 파일 수정은 되고 위험 단계는 아닌 모드. 위험 단계 모드와 자동 승인 모드(Codex `auto-review`, Claude `auto`)는 거절된다 |
+
+역할 파일에는 인터넷 칸이 없다. 인터넷은 작업마다 지휘자가 `network`로 정한다.
 
 역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 3개(implementer, reviewer, reader)를 복사해 시작한다.
 

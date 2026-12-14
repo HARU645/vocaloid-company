@@ -8,7 +8,7 @@ describe("PaseoEngine without a daemon", () => {
   it("reports engine_unavailable with the URL and a next step when nothing listens", async () => {
     const engine = new PaseoEngine({ url: "ws://127.0.0.1:1/ws", connectTimeoutMs: 2000 });
     const error = await engine
-      .start({ provider: "codex", prompt: "hi", cwd: tmpdir() })
+      .start({ provider: "codex", prompt: "hi", cwd: tmpdir(), network: { domains: [] } })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EngineError);
     expect((error as EngineError).code).toBe("engine_unavailable");
@@ -20,7 +20,9 @@ describe("PaseoEngine without a daemon", () => {
   it("rejects a relative or missing cwd before connecting", async () => {
     const engine = new PaseoEngine({ url: "ws://127.0.0.1:1/ws" });
     for (const cwd of ["relative\\dir", `${tmpdir()}\\does-not-exist-vc`]) {
-      const error = await engine.start({ provider: "codex", prompt: "hi", cwd }).catch((e) => e);
+      const error = await engine
+        .start({ provider: "codex", prompt: "hi", cwd, network: { domains: [] } })
+        .catch((e) => e);
       expect((error as EngineError).code).toBe("invalid_input");
     }
   });

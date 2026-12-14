@@ -8,7 +8,7 @@ let call: Awaited<ReturnType<typeof connectTools>>;
 const task = { provider: "codex", prompt: "Review", cwd: process.cwd() };
 
 async function start() {
-  return (await engine.start(task)).jobId;
+  return (await engine.start({ ...task, network: { domains: [] } })).jobId;
 }
 
 beforeEach(async () => {
@@ -49,6 +49,7 @@ describe("wait", () => {
         state: "done",
         text: `answer ${i}`,
         error: null,
+        network: { domains: [] },
       });
     }
     expect(clock.now()).toBe(0);
@@ -72,7 +73,7 @@ describe("wait", () => {
       ).toEqual({
         isError: false,
         data: {
-          finished: [{ job_id: first, state, text, error }],
+          finished: [{ job_id: first, state, text, error, network: { domains: [] } }],
           needs_attention: [],
           still_running: [running],
           unknown: [],

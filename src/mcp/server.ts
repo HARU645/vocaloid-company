@@ -1,13 +1,14 @@
 // MCP 도구 정의. 엔진 인터페이스만 알고, 어떤 실행기가 뒤에 있는지는 모른다.
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { type Engine, EngineError } from "../engine/types.js";
+import { type Engine, EngineError, type NetworkGrant } from "../engine/types.js";
 import { FINDINGS_INSTRUCTION } from "../review/findings.js";
 import { loadRoles, type RoleSet, resolveRolesDir } from "../roles/roles.js";
 import {
   type AssignItem,
   assignItemSchema,
   assignItemShape,
+  networkInput,
   toStartInput,
   usesRole,
 } from "./assign.js";
@@ -23,7 +24,7 @@ import {
 } from "./wait.js";
 
 export const SERVER_NAME = "vocaloid-company";
-export const SERVER_VERSION = "0.3.0";
+export const SERVER_VERSION = "0.4.0";
 
 export interface ServerOptions {
   /** 역할 파일 폴더. 생략하면 VOCALOID_ROLES_DIR, 그것도 없으면 홈 폴더의 .vocaloid-company/roles */
@@ -40,6 +41,9 @@ const FLOW =
 
 const { role, provider, model, thinking, mode, title } = assignItemShape;
 const sameWorkerSchema = z.object({ role, provider, model, thinking, mode });
+
+const NETWORK_OUTPUT =
+  "network.domains는 맡길 때 미리 열어 준 도메인이고(그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않음), 빈 배열은 미리 연 도메인 없음, null은 M4 이전 작업이라 기록 없음이다.";
 
 const jobIdInput = z.object({
   job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),
@@ -88,17 +92,19 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "assign",
     {
       title: "일 맡기기",
-      description: `PC의 코딩 에이전트(Codex, Claude Code, Gemini) 하나에게 일을 맡긴다. role(역할 이름)과 provider(공급자) 중 하나만 넣는다. 기다리지 않고 바로 작업 ID를 돌려준다. 여러 일을 한 번에 맡기려면 assign_many를 쓴다. ${FLOW}`,
+      description: `PC의 코딩 에이전트(Codex, Claude Code) 하나에게 일을 맡긴다. role(역할 이름)과 provider(공급자) 중 하나만 넣는다. 인터넷은 기본으로 꺼져 있고, 필요하면 network.domains에 열 도메인을 적는다. 응답의 network는 실제로 열린 도메인이다. 기다리지 않고 바로 작업 ID를 돌려준다. 여러 일을 한 번에 맡기려면 assign_many를 쓴다. ${FLOW}`,
       inputSchema: assignItemSchema,
     },
     async (input) =>
       run(async () => {
         const roles = usesRole(input) ? await loadRoles(rolesDir) : null;
-        const { jobId } = await engine.start(toStartInput(input, roles));
+        const startInput = toStartInput(input, roles);
+        const { jobId } = await engine.start(startInput);
         return {
           job_id: jobId,
           state: "running",
           ...(input.role !== undefined ? { role: input.role } : {}),
+          network: startInput.network,
         };
       }),
   );
@@ -107,7 +113,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "assign_many",
     {
       title: "여러 일 한 번에 맡기기",
-      description: `서로 다른 일 1~10개를 동시에 맡긴다. 항목 형식은 assign과 같다. 한 항목이 실패해도 나머지는 그대로 시작하고, 항목마다 index와 함께 job_id 또는 error·message를 돌려준다. 받은 job_id들을 wait에 넣어 끝나는 순서대로 받는다. ${FLOW}`,
+      description: `서로 다른 일 1~10개를 동시에 맡긴다. 항목 형식은 assign과 같다. 한 항목이 실패해도 나머지는 그대로 시작하고, 항목마다 index와 함께 job_id와 network(열린 도메인) 또는 error·message를 돌려준다. 받은 job_id들을 wait에 넣어 끝나는 순서대로 받는다. ${FLOW}`,
       inputSchema: z.object({
         items: z
           .array(z.object(assignItemShape))
@@ -129,7 +135,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "assign_same",
     {
       title: "같은 일 여러 명에게 맡기기",
-      description: `같은 지시를 일꾼 2~5명에게 동시에 맡긴다. 코드 리뷰처럼 여러 시각이 필요한 일에 쓴다. 공급자가 다른 일꾼을 섞을수록 서로 다른 시각을 얻는다. 지시문 끝에는 지적 목록 형식(findings 블록: 파일, 줄, 심각도, 내용) 안내가 자동으로 붙으므로 형식을 따로 적지 않는다. 한 일꾼이 시작에 실패해도 나머지는 그대로 시작하고, results에 index와 함께 job_id 또는 error·message를 돌려준다. 흐름: assign_same → 돌려받은 job_ids를 그대로 gather에 넣는다 → still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다. ${FLOW}`,
+      description: `같은 지시를 일꾼 2~5명에게 동시에 맡긴다. 코드 리뷰처럼 여러 시각이 필요한 일에 쓴다. 공급자가 다른 일꾼을 섞을수록 서로 다른 시각을 얻는다. 지시문 끝에는 지적 목록 형식(findings 블록: 파일, 줄, 심각도, 내용) 안내가 자동으로 붙으므로 형식을 따로 적지 않는다. 한 일꾼이 시작에 실패해도 나머지는 그대로 시작하고, results에 index와 함께 job_id와 network(열린 도메인) 또는 error·message를 돌려준다. network는 모든 일꾼에 같은 값이 들어간다. 흐름: assign_same → 돌려받은 job_ids를 그대로 gather에 넣는다 → still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다. ${FLOW}`,
       inputSchema: z.object({
         prompt: z.string().min(1).describe("모든 일꾼에게 줄 같은 지시문"),
         cwd: z
@@ -144,9 +150,10 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
             "일꾼 목록. 항목마다 role과 provider 중 하나만 넣는다. 순서가 결과의 index가 된다",
           ),
         title: title.describe("Paseo 앱에 보일 짧은 제목. 모든 일꾼에 같은 제목이 붙는다"),
+        network: networkInput,
       }),
     },
-    async ({ prompt, cwd, workers, title }) =>
+    async ({ prompt, cwd, workers, title, network }) =>
       run(async () => {
         const fullPrompt = `${prompt}\n\n${FINDINGS_INSTRUCTION}`;
         const items = workers.map((worker) => ({
@@ -154,6 +161,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
           prompt: fullPrompt,
           cwd,
           ...(title !== undefined ? { title } : {}),
+          ...(network !== undefined ? { network } : {}),
         }));
         const roles = items.some(usesRole) ? await loadRoles(rolesDir) : null;
         const results = await startAll(engine, items, roles);
@@ -171,7 +179,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "gather",
     {
       title: "같은 일의 결과 모아 묶기",
-      description: `assign_same으로 맡긴 일이 전부 끝날 때까지(done, failed, cancelled) 기다린 뒤, 일꾼들의 지적을 같은 위치(같은 파일, 가까운 줄)끼리 묶어 돌려준다. 묶기는 코드가 규칙대로 하고 판단은 하지 않는다. groups는 여러 일꾼이 함께 짚은 위치가 먼저 나오고, reporters는 그 위치를 짚은 일꾼 수, of는 형식대로 답한 일꾼 수다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 다 끝나지 않으면 그때까지 끝난 일만 묶어 돌려준다. still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다(매번 처음부터 다시 모은다). complete가 true면 더 기다릴 일이 없다. unparsed는 답변이 형식에 맞지 않아 묶지 못한 일이다. unparsed의 text를 직접 읽거나 steer로 형식대로 다시 써 달라고 요청한다. not_done은 실패했거나 중단된 일이다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단한다. 모르는 작업 ID는 unknown에 따로 나온다.`,
+      description: `assign_same으로 맡긴 일이 전부 끝날 때까지(done, failed, cancelled) 기다린 뒤, 일꾼들의 지적을 같은 위치(같은 파일, 가까운 줄)끼리 묶어 돌려준다. 묶기는 코드가 규칙대로 하고 판단은 하지 않는다. groups는 여러 일꾼이 함께 짚은 위치가 먼저 나오고, reporters는 그 위치를 짚은 일꾼 수, of는 형식대로 답한 일꾼 수다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 다 끝나지 않으면 그때까지 끝난 일만 묶어 돌려준다. still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다(매번 처음부터 다시 모은다). complete가 true면 더 기다릴 일이 없다. unparsed는 답변이 형식에 맞지 않아 묶지 못한 일이다. unparsed의 text를 직접 읽거나 steer로 형식대로 다시 써 달라고 요청한다. not_done은 실패했거나 중단된 일이다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단한다. 모르는 작업 ID는 unknown에 따로 나온다. workers 항목의 ${NETWORK_OUTPUT}`,
       inputSchema: z.object({
         job_ids: z
           .array(z.string().min(1))
@@ -208,7 +216,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "wait",
     {
       title: "끝날 때까지 기다리기",
-      description: `맡긴 일 중 하나라도 끝나면(done, failed, cancelled) 바로 돌아온다. finished에는 끝난 일의 상태와 답변(text)·오류가 함께 들어 있어 result를 따로 부를 필요가 없다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단하고, 처리될 때까지 다음 wait의 job_ids에서 뺀다. still_running이 남아 있으면 그 ID로 wait를 다시 부른다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 아무 일도 끝나지 않으면 timed_out이 true다. 이때는 같은 ID로 다시 부르면 된다. 모르는 작업 ID는 unknown에 따로 나온다.`,
+      description: `맡긴 일 중 하나라도 끝나면(done, failed, cancelled) 바로 돌아온다. finished에는 끝난 일의 상태와 답변(text)·오류가 함께 들어 있어 result를 따로 부를 필요가 없다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단하고, 처리될 때까지 다음 wait의 job_ids에서 뺀다. still_running이 남아 있으면 그 ID로 wait를 다시 부른다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 아무 일도 끝나지 않으면 timed_out이 true다. 이때는 같은 ID로 다시 부르면 된다. 모르는 작업 ID는 unknown에 따로 나온다. finished 항목의 ${NETWORK_OUTPUT}`,
       inputSchema: z.object({
         job_ids: z.array(z.string().min(1)).min(1).max(20).describe("기다릴 작업 ID 목록"),
         timeout_seconds: z
@@ -243,8 +251,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "status",
     {
       title: "작업 상태",
-      description:
-        "맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다.",
+      description: `맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다. ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -262,6 +269,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
           updated_at: s.updatedAt,
           error: s.error,
           capabilities: { live_steer: s.capabilities.liveSteer, cancel: s.capabilities.cancel },
+          network: s.network,
         };
       }),
   );
@@ -270,15 +278,20 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "result",
     {
       title: "작업 결과",
-      description:
-        "끝난 일의 마지막 답변을 받는다. 아직 진행 중이면 text 없이 state만 돌려준다. 기다리지 않는다. wait가 이미 답변을 돌려줬다면 다시 부를 필요가 없다.",
+      description: `끝난 일의 마지막 답변을 받는다. 아직 진행 중이면 text 없이 state만 돌려준다. 기다리지 않는다. wait가 이미 답변을 돌려줬다면 다시 부를 필요가 없다. ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
     async ({ job_id }) =>
       run(async () => {
         const r = await engine.result(job_id);
-        return { job_id: r.jobId, state: r.state, text: r.text, error: r.error };
+        return {
+          job_id: r.jobId,
+          state: r.state,
+          text: r.text,
+          error: r.error,
+          network: r.network,
+        };
       }),
   );
 
@@ -319,7 +332,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
 }
 
 type StartOutcome =
-  | { index: number; job_id: string; role?: string }
+  | { index: number; job_id: string; role?: string; network: NetworkGrant }
   | { index: number; error: string; message: string };
 
 /** 여러 일을 동시에 시작한다. 한 항목의 실패가 나머지를 막지 않게 항목마다 오류를 따로 담는다. */
@@ -331,8 +344,14 @@ function startAll(
   return Promise.all(
     items.map(async (item, index): Promise<StartOutcome> => {
       try {
-        const { jobId } = await engine.start(toStartInput(item, roles));
-        return { index, job_id: jobId, ...(item.role !== undefined ? { role: item.role } : {}) };
+        const startInput = toStartInput(item, roles);
+        const { jobId } = await engine.start(startInput);
+        return {
+          index,
+          job_id: jobId,
+          ...(item.role !== undefined ? { role: item.role } : {}),
+          network: startInput.network,
+        };
       } catch (error) {
         return { index, ...errorPayload(error) };
       }

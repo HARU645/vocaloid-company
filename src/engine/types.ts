@@ -1,5 +1,9 @@
 // 엔진 인터페이스. Paseo 같은 실제 실행기는 이 뒤에 숨고, 다른 모듈은 이 파일만 안다.
 
+import type { NetworkGrant } from "../network/domains.js";
+
+export type { NetworkGrant };
+
 /** 일의 상태. 공급자별 상태 이름은 어댑터가 이 다섯 가지로 바꾼다. */
 export type JobState = "running" | "needs_permission" | "done" | "failed" | "cancelled";
 
@@ -11,7 +15,7 @@ export interface EngineCapabilities {
 }
 
 export interface StartJobInput {
-  /** 공급자 이름. 예: "codex", "claude", "antigravity" */
+  /** 공급자 이름. 예: "codex", "claude" */
   provider: string;
   /** 생략하면 공급자 기본 모델 */
   model?: string;
@@ -25,6 +29,8 @@ export interface StartJobInput {
   /** 역할의 기본 지시문. 공급자가 시스템 프롬프트를 받지 못하면 어댑터가 prompt 앞에 붙인다 */
   systemPrompt?: string;
   title?: string;
+  /** 열어 줄 도메인. 꺼짐은 { domains: [] }. 공급자가 이 권한을 지킬 수 없으면 start가 invalid_input으로 거절한다 */
+  network: NetworkGrant;
 }
 
 export interface JobStatus {
@@ -38,6 +44,8 @@ export interface JobStatus {
   updatedAt: string | null;
   error: string | null;
   capabilities: EngineCapabilities;
+  /** 열어 준 도메인. null은 기록이 없는 일(M4 이전에 맡긴 일) */
+  network: NetworkGrant | null;
 }
 
 export interface JobResult {
@@ -46,6 +54,7 @@ export interface JobResult {
   /** 일꾼의 마지막 답변. 아직 진행 중이거나 중단되었으면 null */
   text: string | null;
   error: string | null;
+  network: NetworkGrant | null;
 }
 
 export type SteerDelivery = "applied" | "queued";

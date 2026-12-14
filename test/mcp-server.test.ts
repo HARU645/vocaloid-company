@@ -48,11 +48,15 @@ describe("MCP tools", () => {
 
   it("assigns, reports running, then returns the answer once done", async () => {
     const assigned = await call("assign", { provider: "codex", prompt: "hi", cwd: "D:\\work" });
-    expect(assigned).toEqual({ isError: false, data: { job_id: "job-1", state: "running" } });
+    expect(assigned).toEqual({
+      isError: false,
+      data: { job_id: "job-1", state: "running", network: { domains: [] } },
+    });
     expect(engine.jobs.get("job-1")?.input).toEqual({
       provider: "codex",
       prompt: "hi",
       cwd: "D:\\work",
+      network: { domains: [] },
     });
 
     const pending = await call("result", { job_id: "job-1" });
