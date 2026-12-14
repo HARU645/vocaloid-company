@@ -16,13 +16,20 @@ import {
 import {
   applySystemPrompt,
   chooseMode,
+  fromPaseoProvider,
   hasCancelledLabel,
   isOwnedAgent,
+  NETWORK_LABEL_KEY,
+  networkLabelValue,
   OWNER_LABEL_KEY,
   OWNER_LABEL_VALUE,
   pickDefaultModel,
+  planWorker,
+  providerRefusal,
+  readNetworkLabel,
   toCapabilities,
   toJobState,
+  toPaseoProvider,
   withCancelledLabel,
 } from "./mapping.js";
 
@@ -50,11 +57,17 @@ export class PaseoEngine implements Engine {
 
   async start(input: StartJobInput): Promise<{ jobId: string }> {
     await assertDirectory(input.cwd);
+    const plan = planWorker(input.provider, input.cwd, input.network);
+    const paseoProvider = toPaseoProvider(input.provider);
+    if (!plan.ok) throw new EngineError("invalid_input", plan.reason);
+    if (paseoProvider === null) {
+      throw new EngineError("invalid_input", providerRefusal(input.provider));
+    }
     const api = await this.connect();
     return this.call(async () => {
       const [mode, models] = await Promise.all([
         this.resolveMode(api, input.provider, input.mode),
-        input.model === undefined ? api.providers.listModels(input.provider) : null,
+        input.model === undefined ? api.providers.listModels(paseoProvider) : null,
       ]);
       if (!mode.ok) throw new EngineError("invalid_input", mode.reason);
 
@@ -69,15 +82,21 @@ export class PaseoEngine implements Engine {
       const parts = applySystemPrompt(input.provider, input.prompt, input.systemPrompt);
       const agent = await api.agents.create({
         config: {
-          provider: `${input.provider}/${model}`,
+          provider: `${paseoProvider}/${model}`,
           modeId: mode.mode,
+          // SDK의 options 칸이 데몬의 config.providerOptions로 간다.
+          options: plan.providerOptions,
+          ...(plan.toolPolicy !== undefined ? { toolPolicy: plan.toolPolicy } : {}),
           ...(input.thinking !== undefined ? { thinkingOptionId: input.thinking } : {}),
           ...(parts.systemPrompt !== undefined ? { systemPrompt: parts.systemPrompt } : {}),
         },
         cwd: input.cwd,
         prompt: parts.prompt,
         ...(input.title !== undefined ? { title: input.title } : {}),
-        labels: { [OWNER_LABEL_KEY]: OWNER_LABEL_VALUE },
+        labels: {
+          [OWNER_LABEL_KEY]: OWNER_LABEL_VALUE,
+          [NETWORK_LABEL_KEY]: networkLabelValue(input.network),
+        },
       });
       return { jobId: agent.id };
     });
@@ -119,7 +138,7 @@ export class PaseoEngine implements Engine {
     return {
       jobId,
       state: toJobState(agent, this.cancelled.has(jobId)),
-      provider: agent.provider,
+      provider: fromPaseoProvider(agent.provider),
       model: agent.model ?? null,
       mode: agent.currentModeId ?? null,
       cwd: agent.cwd ?? null,
@@ -127,6 +146,7 @@ export class PaseoEngine implements Engine {
       updatedAt: agent.updatedAt ?? null,
       error: agent.lastError ?? null,
       capabilities: toCapabilities(agent.capabilities),
+      network: readNetworkLabel(agent.labels),
     };
   }
 
@@ -134,7 +154,13 @@ export class PaseoEngine implements Engine {
     const agent = await this.snapshot(jobId);
     const state = toJobState(agent, this.cancelled.has(jobId));
     if (state !== "done" && state !== "failed") {
-      return { jobId, state, text: null, error: agent.lastError ?? null };
+      return {
+        jobId,
+        state,
+        text: null,
+        error: agent.lastError ?? null,
+        network: readNetworkLabel(agent.labels),
+      };
     }
     const api = await this.connect();
     // 끝난 에이전트에 waitForFinish를 부르면 기다리지 않고 마지막 답변을 돌려준다 (2026-12-14 실측, 1ms).
@@ -144,6 +170,7 @@ export class PaseoEngine implements Engine {
       state,
       text: finished.lastMessage,
       error: finished.error ?? agent.lastError ?? null,
+      network: readNetworkLabel(agent.labels),
     };
   }
 
@@ -159,12 +186,14 @@ export class PaseoEngine implements Engine {
     provider: string,
     requested: string | undefined,
   ): Promise<ModeCheck> {
-    const modes = await api.providers.listModes(provider);
+    const paseoProvider = toPaseoProvider(provider);
+    if (paseoProvider === null) return { ok: false, reason: providerRefusal(provider) };
+    const modes = await api.providers.listModes(paseoProvider);
     const modeList = modes.modes ?? [];
     if (modes.error || modeList.length === 0) {
       return {
         ok: false,
-        reason: `공급자 "${provider}"의 권한 모드를 읽지 못했습니다${modes.error ? ` (${modes.error})` : ""}. 공급자 이름이 맞는지, Paseo 앱에서 그 공급자가 켜져 있는지 확인하세요.`,
+        reason: `Paseo에 일꾼용 공급자 ${paseoProvider}가 없습니다${modes.error ? ` (${modes.error})` : ""}. README의 '일꾼 전용 공급자' 절대로 추가하세요.`,
       };
     }
     const choice = chooseMode(modeList, requested);

@@ -1,5 +1,11 @@
 // "전부 끝날 때까지" 기다린 뒤 일꾼들의 지적을 묶어 돌려준다. wait와 같은 시계로 엔진의 status를 주기적으로 읽는다.
-import { type Engine, EngineError, type JobState, type JobStatus } from "../engine/types.js";
+import {
+  type Engine,
+  EngineError,
+  type JobState,
+  type JobStatus,
+  type NetworkGrant,
+} from "../engine/types.js";
 import {
   type Finding,
   groupFindings,
@@ -21,6 +27,7 @@ export interface GatherOutcome {
     model: string | null;
     state: JobState;
     findings: number | null;
+    network: NetworkGrant | null;
   }[];
   groups: {
     file: string | null;
@@ -174,6 +181,7 @@ export async function gatherFindings(
       model: status.model,
       state: c.kind === "open" || c.kind === "not_done" ? c.state : status.state,
       findings: c.kind === "parsed" ? c.findings.length : null,
+      network: status.network,
     });
     if (c.kind === "parsed") {
       reports.push({ jobId, cwd: status.cwd, findings: c.findings });

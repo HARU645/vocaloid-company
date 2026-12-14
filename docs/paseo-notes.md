@@ -93,6 +93,14 @@ MCP 서버 상속.
 - `~/.codex/config.toml`에서 `default_tools_approval_mode = "approve"`인 `agy-relay`, `claude-relay`는 승인 없이 불렸다(정보 조회 도구로만 시험). `paseo`의 `list_agents`는 "approval policy is never"로 거절됐다. `node_repl`은 실행됐지만 `fetch`가 실패했다.
 - Codex `providerOptions` 형식에는 `mcp_servers` 칸이 없어 일꾼별로 MCP 서버를 뺄 수 없다.
 
+일꾼 전용 공급자 (`~/.paseo/config.json`의 `agents.providers`).
+
+- `vc-codex`(`extends: "codex"`, `env.CODEX_HOME` = 전용 폴더)와 `vc-claude`(`extends: "claude"`, `env.CLAUDE_CONFIG_DIR` = 전용 폴더)를 추가했다. 두 폴더 모두 따로 로그인해야 한다(로그인 전에는 Codex 401, Claude "Not logged in").
+- 처음 상태에서 Codex 일꾼에게 `mcp__codex_apps`, `mcp__codex_security`, `mcp__paseo`가 보였고, 전용 폴더에 Windows 샌드박스 설정이 없어 `apply_patch`가 "writing outside of the project"로 거절됐다. Claude 일꾼에게는 claude.ai 계정 커넥터(Gmail, Slack, Google Drive 등 약 200개 도구)와 `paseo` MCP가 보였다.
+- 보강: 두 공급자에 `paseoTools: {enabled: false}`, `vc-claude`에 `env.ENABLE_CLAUDEAI_MCP_SERVERS = "false"`, 전용 Codex `config.toml`에 `[windows] sandbox = "elevated"`, `[features] apps = false`.
+- 보강 뒤: Codex 일꾼의 MCP는 `mcp__codex_security` 하나, `apply_patch` 쓰기 성공, curl 막힘(exit 7), 권한 상승 없음. Claude 일꾼의 MCP는 pdf-viewer 플러그인 3개와 `claude-code-remote` 1개(모두 승인 필요라 자동 거절 대상), 파일 쓰기 성공, example.com 200, wikipedia와 검색 거절.
+- Gemini용 `vc-gemini`(`extends: "acp"`, `command: ["agy","acp"]`, `env.USERPROFILE` = 전용 폴더, 폴더 안에 읽기 전용 커스텀 에이전트와 권한 deny 규칙)는 효과가 없었다. ACP의 `edit`로 파일이 써졌고 최종 답변이 비었다. 항목을 설정에서 뺐다.
+
 Claude (모델 claude-haiku-5-5, `acceptEdits`).
 
 - 옵션 없음: `WebSearch`가 승인 요청을 띄우고 멈춘다(`needs_permission`).

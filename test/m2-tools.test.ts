@@ -138,7 +138,7 @@ describe("assign_many", () => {
     for (const [index, item] of items.entries()) {
       const job = [...engine.jobs].find(([, job]) => job.input.prompt === item.prompt);
       expect(job).toBeDefined();
-      expect(data?.results).toContainEqual({ index, job_id: job?.[0] });
+      expect(data?.results).toContainEqual({ index, job_id: job?.[0], network: { domains: [] } });
     }
   });
   it("returns successful jobs on both sides of a failed item", async () => {
@@ -155,9 +155,9 @@ describe("assign_many", () => {
     const reviewer = jobs.find(([, job]) => job.input.provider === "claude");
     expect(data?.results).toEqual(
       expect.arrayContaining([
-        { index: 0, job_id: direct?.[0] },
+        { index: 0, job_id: direct?.[0], network: { domains: [] } },
         { index: 1, error: "role_not_found", message: expect.stringMatching(/\S/) },
-        { index: 2, job_id: reviewer?.[0], role: "reviewer" },
+        { index: 2, job_id: reviewer?.[0], role: "reviewer", network: { domains: [] } },
       ]),
     );
   });
@@ -175,7 +175,7 @@ describe("assign_many", () => {
       expect.arrayContaining([
         { index: 0, ...error },
         { index: 1, ...error },
-        { index: 2, job_id: [...engine.jobs.keys()][0] },
+        { index: 2, job_id: [...engine.jobs.keys()][0], network: { domains: [] } },
       ]),
     );
   });
@@ -226,7 +226,11 @@ describe("steer", () => {
   it.each(["applied", "queued"] as const)(
     "reports %s delivery from the engine",
     async (delivery) => {
-      const { jobId } = await engine.start({ ...task, provider: "codex" });
+      const { jobId } = await engine.start({
+        ...task,
+        provider: "codex",
+        network: { domains: [] },
+      });
       engine.steerDelivery = delivery;
       expect(await call("steer", { job_id: jobId, text: "Check the tests." })).toEqual({
         isError: false,

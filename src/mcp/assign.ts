@@ -1,8 +1,21 @@
 // assign과 assign_many가 함께 쓰는 입력 형식과, 역할을 엔진 입력으로 푸는 규칙.
 import * as z from "zod";
 import type { StartJobInput } from "../engine/types.js";
+import { MAX_DOMAINS, parseDomains } from "../network/domains.js";
 import type { RoleSet } from "../roles/roles.js";
 import { ToolError } from "./tool-result.js";
+
+export const networkInput = z
+  .object({
+    domains: z
+      .array(z.string())
+      .max(MAX_DOMAINS)
+      .describe(`열어 줄 도메인 이름 목록. 최대 ${MAX_DOMAINS}개. 빈 배열이면 인터넷 꺼짐`),
+  })
+  .optional()
+  .describe(
+    "일꾼에게 열어 줄 인터넷. 생략하면 인터넷 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. v1에서 인터넷을 열 수 있는 공급자는 claude뿐이고 웹 읽기 도구로만 열린다",
+  );
 
 export const assignItemShape = {
   role: z
@@ -14,7 +27,7 @@ export const assignItemShape = {
     .string()
     .min(1)
     .optional()
-    .describe('역할 없이 맡길 때의 공급자. 예: "codex", "claude", "antigravity"(Gemini)'),
+    .describe('역할 없이 맡길 때의 공급자. "codex" 또는 "claude". Gemini는 v1에서 거절된다'),
   prompt: z.string().min(1).describe("일꾼에게 줄 지시문 전체"),
   cwd: z.string().min(1).describe("일꾼이 작업할 폴더의 절대 경로 (하루의 Windows PC 기준)"),
   model: z.string().min(1).optional().describe("모델 ID. 넣으면 역할의 모델보다 우선한다"),
@@ -31,6 +44,7 @@ export const assignItemShape = {
       "권한 모드 ID. 넣으면 역할의 값보다 우선한다. 생략하면 파일 수정은 되고 위험 단계는 아닌 모드를 고른다. 위험 단계 모드는 거절된다",
     ),
   title: z.string().min(1).max(80).optional().describe("Paseo 앱에 보일 짧은 제목"),
+  network: networkInput,
 };
 
 export const assignItemSchema = z.object(assignItemShape);
@@ -43,8 +57,10 @@ export function usesRole(item: AssignItem): boolean {
 /**
  * 맡기기 입력 하나를 엔진 입력으로 바꾼다. 역할을 쓰면 역할 값이 바탕이 되고, 입력에 직접 적은 model·thinking·mode가 덮어쓴다.
  * 권한 모드가 위험 단계인지는 여기서 보지 않는다. 역할에서 왔든 입력에서 왔든 같은 mode 칸으로 엔진에 넘어가 같은 검사를 받는다.
+ * 인터넷은 역할이 아니라 작업마다 지휘자가 정하므로 입력의 network만 본다.
  */
 export function toStartInput(item: AssignItem, roles: RoleSet | null): StartJobInput {
+  const network = parseDomains(item.network?.domains);
   if ((item.role === undefined) === (item.provider === undefined)) {
     throw new ToolError(
       "invalid_input",
@@ -53,7 +69,7 @@ export function toStartInput(item: AssignItem, roles: RoleSet | null): StartJobI
         : "role과 provider를 함께 넣었습니다. 역할을 쓰려면 provider를 빼고, 공급자를 직접 고르려면 role을 빼세요.",
     );
   }
-  const base = { prompt: item.prompt, cwd: item.cwd };
+  const base = { prompt: item.prompt, cwd: item.cwd, network };
   const title = item.title !== undefined ? { title: item.title } : {};
   if (item.provider !== undefined) {
     return {

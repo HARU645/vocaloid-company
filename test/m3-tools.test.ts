@@ -81,7 +81,7 @@ describe("assign_same", () => {
       expect.arrayContaining([
         { index: 0, ...error },
         { index: 1, ...error },
-        { index: 2, job_id: id },
+        { index: 2, job_id: id, network: { domains: [] } },
       ]),
     );
   });
@@ -97,7 +97,12 @@ describe("assign_same", () => {
     const ids = result.data?.job_ids as string[];
     expect(ids).toHaveLength(2);
     for (const [index, id] of ids.entries()) {
-      expect(result.data?.results).toContainEqual({ index, job_id: id, role: "reviewer" });
+      expect(result.data?.results).toContainEqual({
+        index,
+        job_id: id,
+        role: "reviewer",
+        network: { domains: [] },
+      });
       expect(engine.jobs.get(id)?.input).toMatchObject({
         ...task,
         prompt: `${task.prompt}\n\n${FINDINGS_INSTRUCTION}`,
@@ -139,9 +144,9 @@ describe("assign_same", () => {
     expect(result.data?.results).toHaveLength(3);
     expect(result.data?.results).toEqual(
       expect.arrayContaining([
-        { index: 0, job_id: first },
+        { index: 0, job_id: first, network: { domains: [] } },
         { index: 1, error: "role_not_found", message: expect.stringMatching(/\S/) },
-        { index: 2, job_id: last },
+        { index: 2, job_id: last, network: { domains: [] } },
       ]),
     );
   });
@@ -152,8 +157,15 @@ function answer(findings: unknown[]) {
 }
 
 async function start(provider = "codex", cwd = task.cwd) {
-  return (await engine.start({ provider, cwd, prompt: task.prompt, model: `${provider}-model` }))
-    .jobId;
+  return (
+    await engine.start({
+      provider,
+      cwd,
+      prompt: task.prompt,
+      model: `${provider}-model`,
+      network: { domains: [] },
+    })
+  ).jobId;
 }
 
 const issue = { file: "src/a.ts", line: 3, severity: "low", content: "문제" };

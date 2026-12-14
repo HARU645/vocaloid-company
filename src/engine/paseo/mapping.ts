@@ -1,11 +1,26 @@
 // Paseo 값을 엔진 값으로 바꾸는 순수 함수. 데몬 없이 단위 테스트한다.
-import type { EngineCapabilities, JobState } from "../types.js";
+import type { EngineCapabilities, JobState, NetworkGrant } from "../types.js";
 
 /** Paseo가 우리 일꾼에 붙이는 라벨. 이 라벨이 없는 에이전트는 다루지 않는다. */
 export const OWNER_LABEL_KEY = "vocaloid-company";
 export const OWNER_LABEL_VALUE = "job";
 /** 중단한 일에 붙이는 라벨. 데몬에 남아서 서버를 다시 시작해도 읽힌다 (2026-12-14 실측). */
 export const CANCELLED_LABEL_KEY = "vocaloid-company-cancelled";
+
+/** 연 도메인을 남기는 라벨. 값은 도메인을 ","로 이은 문자열이고, 꺼짐은 빈 문자열이다. */
+export const NETWORK_LABEL_KEY = "vocaloid-company-network";
+
+/**
+ * 지휘자가 쓰는 공급자 이름 → Paseo에 보내는 일꾼 전용 공급자 이름.
+ * 일꾼 전용 공급자는 MCP 서버와 플러그인이 없는 설정 폴더를 써서, 하루의 전역 도구가 일꾼에게 넘어가지 않는다 (2026-12-14 실측).
+ */
+export const WORKER_PROVIDERS: Readonly<Record<string, string>> = {
+  codex: "vc-codex",
+  claude: "vc-claude",
+};
+
+export const CLAUDE_DENY_MESSAGE =
+  "This tool is not allowed for this job, so the request was denied; do not try to work around it by other means, and note what you could not do in your result.";
 
 // config.systemPrompt가 일꾼에게 닿는 것을 확인한 공급자 (2026-12-14 실측). 나머지는 prompt 앞에 붙인다.
 const SYSTEM_PROMPT_PROVIDERS: ReadonlySet<string> = new Set(["codex", "claude", "antigravity"]);
@@ -32,7 +47,7 @@ export function hasCancelledLabel(snapshot: PaseoSnapshotLike): boolean {
   return snapshot.labels?.[CANCELLED_LABEL_KEY] === "true";
 }
 
-/** 중단 라벨을 켜거나 끈 라벨 전체. 데몬이 라벨을 합치든 바꾸든 소유 라벨이 남도록 기존 라벨을 함께 보낸다. */
+/** 중단 라벨을 켜거나 끈 라벨 전체. 데몬이 라벨을 합치든 바꾸든 소유 라벨과 네트워크 라벨이 남도록 기존 라벨을 함께 보낸다. */
 export function withCancelledLabel(
   labels: Record<string, string> | undefined,
   cancelled: boolean,
@@ -94,7 +109,7 @@ export function pickDefaultModel(
 export type ModeChoice = { ok: true; modeId: string } | { ok: false; reason: string };
 
 /**
- * 권한 모드를 고른다. 위험 단계(네트워크 전체 + 쓰기, 확인 없는 실행)는 M4의 권한 검사가 생길 때까지 거절한다.
+ * 권한 모드를 고른다. 위험 단계(네트워크 전체 + 쓰기, 확인 없는 실행)는 거절한다.
  * 생략하면 무인 실행이 멈추지 않도록 moderate 단계를 먼저, 없으면 safe 단계를 고른다.
  */
 export function chooseMode(
@@ -128,4 +143,82 @@ export function chooseMode(
     };
   }
   return { ok: true, modeId: pick.id };
+}
+
+export function toPaseoProvider(provider: string): string | null {
+  return Object.hasOwn(WORKER_PROVIDERS, provider) ? (WORKER_PROVIDERS[provider] ?? null) : null;
+}
+
+export function fromPaseoProvider(paseoProvider: string): string {
+  const found = Object.entries(WORKER_PROVIDERS).find(([, paseo]) => paseo === paseoProvider);
+  return found ? found[0] : paseoProvider;
+}
+
+/** 일꾼 전용 설정이 없는 공급자(WORKER_PROVIDERS에 없는 이름)를 거절하는 사유. */
+export function providerRefusal(provider: string): string {
+  if (provider === "antigravity") {
+    return "Gemini 일꾼은 v1에서 맡길 수 없습니다. 웹 검색을 끌 수 없고 파일 쓰기를 가둘 수 없기 때문입니다(2026-12-14 실측). 다른 공급자를 고르세요.";
+  }
+  return `공급자 "${provider}"는 일꾼 전용 설정이 없어 맡길 수 없습니다. codex 또는 claude를 고르세요.`;
+}
+
+export function networkLabelValue(grant: NetworkGrant): string {
+  return grant.domains.join(",");
+}
+
+export function readNetworkLabel(labels: Record<string, string> | undefined): NetworkGrant | null {
+  const value = labels?.[NETWORK_LABEL_KEY];
+  if (value === undefined) return null;
+  return { domains: value === "" ? [] : value.split(",") };
+}
+
+export interface PaseoToolPolicy {
+  preapproved: ({ kind: "mcp"; server: string; tool: string } | { kind: "tool"; name: string })[];
+  unmatched?: "deny" | "ask";
+  denyMessage?: string;
+}
+
+export type NetworkPlan =
+  | { ok: true; providerOptions: Record<string, unknown>; toolPolicy?: PaseoToolPolicy }
+  | { ok: false; reason: string };
+
+/**
+ * 공급자별 잠금 설정을 만든다. provider는 지휘자가 쓰는 이름이다.
+ * 절대 선(웹 전체 접근 + 파일 쓰기를 함께 주지 않음)을 지킬 수단이 실측으로 확인된 조합만 ok로 돌린다.
+ */
+export function planWorker(provider: string, cwd: string, network: NetworkGrant): NetworkPlan {
+  if (provider === "codex") {
+    if (network.domains.length > 0) {
+      return {
+        ok: false,
+        reason:
+          "Codex 일꾼에게는 v1에서 인터넷을 열 수 없습니다. 도메인 제한 프록시를 거친 HTTPS 연결이 실패하기 때문입니다(2026-12-14 실측). 인터넷이 필요한 일은 claude에게 맡기세요.",
+      };
+    }
+    return {
+      ok: true,
+      providerOptions: {
+        web_search: "disabled",
+        // 모드가 auto-review여도 이 값이 우선해 샌드박스 밖 권한 상승이 생기지 않는다 (2026-12-14 실측).
+        approval_policy: "never",
+        // Paseo 경유 Codex는 이 값이 없으면 작업 폴더에도 쓰지 못한다 (2026-12-14 실측).
+        sandbox_mode: "workspace-write",
+        sandbox_workspace_write: { writable_roots: [cwd], network_access: false },
+      },
+    };
+  }
+  if (provider === "claude") {
+    // Windows에서는 Claude 샌드박스가 동작하지 않아 셸의 네트워크를 도메인으로 제한할 수 없다. 그래서 셸을 항상 막는다.
+    const deny = ["WebSearch", "Bash", "PowerShell"];
+    if (network.domains.length === 0) deny.push("WebFetch");
+    const allow = network.domains.map((domain) => `WebFetch(domain:${domain})`);
+    return {
+      ok: true,
+      providerOptions: {
+        settings: { permissions: { deny, ...(allow.length > 0 ? { allow } : {}) } },
+      },
+      toolPolicy: { preapproved: [], unmatched: "deny", denyMessage: CLAUDE_DENY_MESSAGE },
+    };
+  }
+  return { ok: false, reason: providerRefusal(provider) };
 }

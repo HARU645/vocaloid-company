@@ -8,7 +8,7 @@ let call: Awaited<ReturnType<typeof connectTools>>;
 const task = { provider: "codex", prompt: "Review", cwd: process.cwd() };
 
 async function start() {
-  return (await engine.start(task)).jobId;
+  return (await engine.start({ ...task, network: { domains: [] } })).jobId;
 }
 
 beforeEach(async () => {
