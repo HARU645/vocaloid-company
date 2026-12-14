@@ -2,6 +2,18 @@
 
 새 결정은 위에 추가한다. 형식: 날짜, 결정, 이유.
 
+## 2026-12-14 (M1)
+
+- **작업 ID는 Paseo 에이전트 ID를 그대로 쓴다.** 서버가 다시 시작돼도 같은 ID로 조회된다. 대신 만들 때 라벨 `vocaloid-company=job`을 붙이고, 이 라벨이 없는 에이전트는 "찾지 못함"으로 돌려준다. 지휘자가 하루의 다른 Paseo 에이전트를 건드리지 못하게 하기 위해서다.
+- **중단은 `@getpaseo/client/internal/daemon-client`의 `cancelAgent`를 쓴다.** 공개 API의 에이전트 핸들에는 중단이 없다. 내부 경로라 SDK 버전을 올릴 때 이 부분을 먼저 확인한다.
+- **중단 여부는 서버 메모리에 기억한다.** Paseo는 중단된 에이전트를 `idle`로 보고해 완료와 구분되지 않는다(실측). 서버를 다시 시작하면 중단한 일이 `done`으로 보인다. M1에서는 감수한다.
+- **권한 모드를 생략하면 moderate 단계 모드를 고르고, dangerous 단계는 거절한다.** Codex `auto`, Claude `acceptEdits`, Gemini `accept-edits`가 골라진다. safe 단계(Claude `default`)는 파일 수정마다 승인을 기다려 무인 실행이 멈춘다. dangerous 단계(Codex `full-access` 등)는 네트워크 전체와 쓰기를 함께 열 수 있어 M4의 권한 검사가 생길 때까지 막는다.
+- **M1 MCP 도구는 assign, status, result, cancel 네 개다.** steer는 엔진 인터페이스에만 두고 도구는 다음 마일스톤에서 붙인다. result는 기다리지 않는다(대기 도구는 M2).
+- **`liveSteer` 능력은 Paseo의 `supportsActiveTurnSteering` 값만 따른다.** Codex는 이 값이 없지만 실측에서 steer가 진행 중 턴에 반영됐다. 값이 없으면 보수적으로 false로 보고한다.
+- **모델을 생략하면 공급자가 기본으로 표시한 모델을 쓴다.** SDK가 `공급자/모델` 형식만 받는다. 없는 모델은 생성 단계에서 막히지 않고 일이 `failed`가 되며 이유가 error에 담긴다.
+
+## 2026-12-14
+
 ## 2026-12-14
 
 - **relay와 별개의 새 프로젝트로 만든다.** relay가 불편해서 새로 만드는 것이므로 relay 구조를 섞지 않는다.

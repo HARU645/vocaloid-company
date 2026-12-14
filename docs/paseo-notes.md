@@ -30,6 +30,17 @@
 - Paseo MCP(`/mcp/agents`)는 루프백 전용이고 에이전트별 토큰으로만 인증한다. Claude 앱·ChatGPT 앱에서 바로 붙일 수 없다. 이 저장소가 그 다리를 만든다.
 - 작업별 인터넷 도메인 개념이 없다. Claude Code는 샌드박스 `network.allowedDomains`를 받고, Codex 샌드박스는 `network_access` 켜기·끄기만 있다.
 
+## 실측 (2026-12-14, Paseo 앱 데몬, SDK 0.21.3)
+
+- 데몬은 Paseo 데스크톱 앱 안에서 돈다. PATH에 `paseo` CLI는 없다. 로컬 연결에 비밀번호가 필요 없었다.
+- 꺼진 포트에 붙으면 `Transport closed (code 1006)` 오류가 바로(수 ms) 난다.
+- `agents.create`는 0.6초 안에 `running` 상태로 돌아온다. Codex `gpt-6.3-astra` low로 짧은 답은 약 5초.
+- 끝난 에이전트에 `waitForFinish`를 부르면 기다리지 않고(1ms) 마지막 답변을 준다.
+- `cancelAgent` 뒤 상태는 `idle`, `lastMessage`는 null이다. 완료와 상태값으로 구분되지 않는다.
+- Codex steer(`activeTurnBehavior: "steer"`)는 진행 중 턴에 바로 반영됐다(영수증 `{}`). Codex 능력 표시에는 `supportsActiveTurnSteering`이 없다.
+- 없는 공급자는 `listModes`가 `Unknown provider` 오류를 준다. 없는 모델은 생성은 되고 곧 `error` 상태가 된다.
+- 권한 모드 단계: Claude `plan`(planning), `default`(safe), `acceptEdits`·`auto`(moderate), `bypassPermissions`(dangerous). Codex `auto`·`auto-review`(moderate), `full-access`(dangerous). Gemini(antigravity) `default`·`plan`(safe), `accept-edits`(moderate), `auto`·`full-access`(dangerous).
+
 ## 외부 앱의 MCP 지원 (2026-12-14 확인)
 
 - ChatGPT: 개발자 모드에서 원격 MCP(SSE, streamable HTTP), OAuth 또는 무인증, Secure MCP Tunnel. `readOnlyHint`가 없는 도구는 쓰기로 보고 확인을 받는다. [문서](https://developers.openai.com/api/docs/guides/developer-mode)

@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "biome check .",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "^22.20.8",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

@@ -1,0 +1,72 @@
+// 엔진 인터페이스. Paseo 같은 실제 실행기는 이 뒤에 숨고, 다른 모듈은 이 파일만 안다.
+
+/** 일의 상태. 공급자별 상태 이름은 어댑터가 이 다섯 가지로 바꾼다. */
+export type JobState = "running" | "needs_permission" | "done" | "failed" | "cancelled";
+
+/** 공급자가 되는 기능. 지휘자가 steer 같은 요청을 보내기 전에 확인한다. */
+export interface EngineCapabilities {
+  /** 진행 중인 턴에 지시를 바로 넣을 수 있는지. false면 steer는 턴이 끝난 뒤 처리된다. */
+  liveSteer: boolean;
+  cancel: boolean;
+}
+
+export interface StartJobInput {
+  /** 공급자 이름. 예: "codex", "claude", "antigravity" */
+  provider: string;
+  /** 생략하면 공급자 기본 모델 */
+  model?: string;
+  /** 사고 수준. 생략하면 공급자 기본값 */
+  thinking?: string;
+  /** 권한 모드. 생략하면 어댑터가 무인 실행에 맞는 안전한 모드를 고른다 */
+  mode?: string;
+  /** 작업 폴더 (절대 경로) */
+  cwd: string;
+  prompt: string;
+  title?: string;
+}
+
+export interface JobStatus {
+  jobId: string;
+  state: JobState;
+  provider: string;
+  model: string | null;
+  mode: string | null;
+  cwd: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  error: string | null;
+  capabilities: EngineCapabilities;
+}
+
+export interface JobResult {
+  jobId: string;
+  state: JobState;
+  /** 일꾼의 마지막 답변. 아직 진행 중이거나 중단되었으면 null */
+  text: string | null;
+  error: string | null;
+}
+
+export type SteerDelivery = "applied" | "queued";
+
+export interface Engine {
+  start(input: StartJobInput): Promise<{ jobId: string }>;
+  steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }>;
+  cancel(jobId: string): Promise<void>;
+  status(jobId: string): Promise<JobStatus>;
+  result(jobId: string): Promise<JobResult>;
+  close(): Promise<void>;
+}
+
+export type EngineErrorCode =
+  "engine_unavailable" | "job_not_found" | "invalid_input" | "provider_error";
+
+/** 사용자에게 그대로 보이는 오류. message에는 원인과 다음 할 일을 한 문장씩 담는다. */
+export class EngineError extends Error {
+  readonly code: EngineErrorCode;
+
+  constructor(code: EngineErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "EngineError";
+    this.code = code;
+  }
+}
