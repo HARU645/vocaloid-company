@@ -30,6 +30,7 @@ import {
   toCapabilities,
   toJobState,
   toPaseoProvider,
+  unsupervisedModeRefusal,
   withCancelledLabel,
 } from "./mapping.js";
 
@@ -197,7 +198,9 @@ export class PaseoEngine implements Engine {
       };
     }
     const choice = chooseMode(modeList, requested);
-    return choice.ok ? { ok: true, mode: choice.modeId } : choice;
+    if (!choice.ok) return choice;
+    const refusal = unsupervisedModeRefusal(provider, choice.modeId);
+    return refusal === null ? { ok: true, mode: choice.modeId } : { ok: false, reason: refusal };
   }
 
   private async snapshot(jobId: string): Promise<PaseoAgent> {

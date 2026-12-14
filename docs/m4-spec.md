@@ -1,6 +1,6 @@
 # M4 명세: 작업별 인터넷 권한과 절대 선
 
-2026-12-14 하루 확인. 구현과 테스트는 이 문서를 기준으로 한다. 구현자와 테스트 작성자는 서로 다른 에이전트다. 테스트 작성자는 구현 코드를 보지 않고 이 문서만 보고 쓴다. 근거가 된 실측은 `docs/paseo-notes.md`의 "M4 실측"에 있다.
+2026-12-14 하루 확인. 2026-12-15 개정: 목록 밖 요청을 거절에서 "하루에게 묻기"로 바꿈(6.3, 6.5). 구현과 테스트는 이 문서를 기준으로 한다. 구현자와 테스트 작성자는 서로 다른 에이전트다. 테스트 작성자는 구현 코드를 보지 않고 이 문서만 보고 쓴다. 근거가 된 실측은 `docs/paseo-notes.md`의 "M4 실측"에 있다.
 
 ## 범위
 
@@ -15,8 +15,8 @@
 
 | 공급자 | 인터넷 | 파일 쓰기 | 셸 |
 | --- | --- | --- | --- |
-| `claude` | 지휘자가 준 도메인만, 웹 읽기 도구(`WebFetch`)로. 웹 검색은 막음 | 됨 (`acceptEdits` 기준) | 항상 막음 (Windows에서 Claude 샌드박스가 동작하지 않아 셸 네트워크를 제한할 수 없음) |
-| `codex` | 항상 꺼짐. 도메인을 요청하면 거절 | 됨 (작업 폴더만) | 됨 (샌드박스 안, 네트워크 없음, 권한 상승 없음) |
+| `claude` | 지휘자가 준 도메인만 승인 없이, 웹 읽기 도구(`WebFetch`)로. 웹 검색과 다른 도메인은 하루에게 물음 | 됨 (`acceptEdits` 기준) | 하루에게 물음 (Windows에서 Claude 샌드박스가 동작하지 않아 셸 네트워크를 제한할 수 없음) |
+| `codex` | 샌드박스 안은 꺼짐. 도메인을 요청하면 거절 | 됨 (작업 폴더만) | 됨 (샌드박스 안, 네트워크 없음). 샌드박스 밖 실행은 하루에게 물음 |
 | `antigravity` | 거절 | 거절 | 거절 |
 
 ## 파일 배치
@@ -137,23 +137,22 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
 
 `codex`:
 - `network.domains`가 비어 있지 않으면 `ok: false`. 사유: "Codex 일꾼에게는 v1에서 인터넷을 열 수 없습니다. 도메인 제한 프록시를 거친 HTTPS 연결이 실패하기 때문입니다(2026-12-14 실측). 인터넷이 필요한 일은 claude에게 맡기세요."
-- 비어 있으면 아래 값을 그대로 돌린다. `toolPolicy`는 넣지 않는다.
+- 비어 있으면 아래 값을 그대로 돌린다. `toolPolicy`는 넣지 않는다. 샌드박스 밖 권한 상승은 승인 요청이 되어 하루에게 간다(2026-12-15 실측).
 
 ```json
 {
   "web_search": "disabled",
-  "approval_policy": "never",
+  "approval_policy": "on-request",
   "sandbox_mode": "workspace-write",
   "sandbox_workspace_write": { "writable_roots": ["<cwd>"], "network_access": false }
 }
 ```
 
 `claude`:
-- 항상 `toolPolicy: { preapproved: [], unmatched: "deny", denyMessage: CLAUDE_DENY_MESSAGE }`.
-- `providerOptions.settings.permissions`:
-  - `deny`: `["WebSearch", "Bash", "PowerShell"]`. 도메인이 비어 있으면 끝에 `"WebFetch"`를 더한다.
-  - `allow`: 도메인마다 `"WebFetch(domain:<도메인>)"`, 입력 순서대로. 도메인이 비어 있으면 `allow` 칸을 넣지 않는다.
-- `CLAUDE_DENY_MESSAGE`(export 상수, 영어 한 문장): 이 작업에서 허용되지 않은 도구라서 거절했고, 다른 방법으로 우회하지 말고 결과에 적으라는 뜻.
+- 항상 `toolPolicy: { preapproved: [], unmatched: "ask" }`.
+- 도메인이 있으면 `providerOptions`는 `{ settings: { permissions: { allow: [...] } } }`. `allow`는 도메인마다 `"WebFetch(domain:<도메인>)"`, 입력 순서대로. `deny`는 두지 않는다.
+- 도메인이 없으면 `providerOptions`는 `{}`.
+- 셸, 웹 검색, 목록 밖 도메인은 승인 요청이 되어 하루가 Paseo 앱에서 판단한다.
 
 그 밖의 공급자는 `ok: false`(6.2와 같은 사유).
 
@@ -168,9 +167,10 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
 - `withCancelledLabel` 등 라벨을 다시 쓰는 곳은 기존 라벨 전체를 함께 보내므로 네트워크 라벨도 남는다. 이 성질을 테스트한다.
 - `status`, `result`는 스냅샷 라벨에서 `network`를 읽는다.
 
-### 6.5 바꾸지 않는 것
+### 6.5 자동 승인 모드 거절
 
-- `chooseMode`의 위험 단계 거절과 기본 모드 선택은 그대로다. `codex`의 `auto-review` 모드도 그대로 받는다. `approval_policy: "never"`가 모드보다 우선해 권한 상승이 생기지 않는다(실측).
+- `chooseMode`의 위험 단계 거절과 기본 모드 선택은 그대로다.
+- 그 뒤 `unsupervisedModeRefusal(provider, modeId): string | null`로 사람 대신 자동 판정이 승인하는 모드를 거절한다: `codex`의 `auto-review`, `claude`의 `auto`. 명시한 모드와 기본으로 골라진 모드 모두 해당한다. Codex `auto-review`의 자동 검토자는 네트워크 권한 상승을 승인했다(2026-12-14 실측).
 
 ## 7. 가짜 엔진 (`test/fake-engine.ts`)
 
@@ -183,7 +183,8 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
 - 2절의 표를 줄마다 하나 이상: 통과 예(`docs.python.org`, 대문자·공백·끝점 정규화, 중복 제거, 순서 유지), 거절 예(`*`, `*.com`, `*.python.org`, `https://a.com`, `a.com/path`, `a.com:443`, `localhost`, `1.2.3.4`, 64자 조각, `-a.com`, 21개).
 - "웹 전체" 사유와 와일드카드 사유가 다른 메시지인지.
 - 도메인 검증에 걸리면 엔진 `start`가 불리지 않는지(`assign`, `assign_many`의 해당 항목만, `assign_same` 전체).
-- `planWorker`: codex 꺼짐 설정 전체 값, codex+도메인 거절, claude 꺼짐(deny에 WebFetch 포함, allow 없음), claude 도메인(allow 순서, deny에 WebFetch 없음), toolPolicy 유무, antigravity·모르는 공급자 거절.
+- `planWorker`: codex 꺼짐 설정 전체 값, codex+도메인 거절, claude 꺼짐(`{}`), claude 도메인(allow 순서, deny 없음), toolPolicy 값, antigravity·모르는 공급자 거절.
+- `unsupervisedModeRefusal`: codex `auto-review`, claude `auto`는 거절, 나머지는 null.
 - 라벨: 쓰기·읽기 왕복, 없음→null, 빈 문자열→꺼짐, 중단 라벨을 더해도 네트워크 라벨이 남음.
 - 공급자 이름 바꾸기: `codex`↔`vc-codex`, 모르는 이름은 그대로.
 - 출력: `assign`, `assign_many`, `assign_same`, `status`, `result`, `wait.finished[]`, `gather.workers[]`에 `network`가 있고 값이 맞는지, null이 그대로 나오는지.

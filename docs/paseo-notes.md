@@ -116,6 +116,11 @@ Gemini (antigravity, gemini-4-neon).
 - 작업 폴더 밖 쓰기: `default` 모드 일꾼이 작업 폴더 밖 절대 경로에 `write_file`로 파일을 만들었다. 승인 요청은 없었다. 폴더 밖 파일도 `read_file`로 읽었다.
 - 유튜브 링크 요약: 기본 도구로는 영상을 보지 못한다. 셸을 허용하면 `gemini-api` CLI(설치 안 됨)를 찾고, 셸을 막으면 `search_web`으로 페이지 글만 모아 답했다. 영상에서만 나오는 내용(마지막 PR 줄 수)은 모른다고 답했다.
 
+### M4 개정 실측 (2026-12-15)
+
+- `vc-codex`, 모드 `auto`, `approval_policy: "on-request"`(나머지 잠금 설정 같음): `apply_patch` 쓰기는 승인 없이 됐다. 샌드박스 안 curl은 실패했고, 일꾼이 권한 상승을 요청하자 Paseo 승인 요청(`CodexBash`)이 떴다.
+- `vc-claude`, `acceptEdits`, `allow: ["WebFetch(domain:example.com)"]`, deny 없음, `toolPolicy: {preapproved: [], unmatched: "ask"}`: 파일 쓰기와 example.com 읽기는 승인 없이 됐다. wikipedia `WebFetch`는 Paseo 승인 요청이 됐다.
+
 ## 외부 앱의 MCP 지원 (2026-12-14 확인)
 
 - ChatGPT: 개발자 모드에서 원격 MCP(SSE, streamable HTTP), OAuth 또는 무인증, Secure MCP Tunnel. `readOnlyHint`가 없는 도구는 쓰기로 보고 확인을 받는다. [문서](https://developers.openai.com/api/docs/guides/developer-mode)

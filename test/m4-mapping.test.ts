@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   CANCELLED_LABEL_KEY,
-  CLAUDE_DENY_MESSAGE,
   fromPaseoProvider,
   NETWORK_LABEL_KEY,
   networkLabelValue,
   planWorker,
   readNetworkLabel,
   toPaseoProvider,
+  unsupervisedModeRefusal,
   WORKER_PROVIDERS,
   withCancelledLabel,
 } from "../src/engine/paseo/mapping.js";
@@ -37,13 +37,13 @@ describe("일꾼 전용 공급자", () => {
 });
 
 describe("planWorker", () => {
-  it("6.3절: codex는 검색·승인·네트워크를 끄고 작업 폴더에만 쓰며 toolPolicy를 생략한다", () => {
+  it("6.3절: codex는 검색·네트워크를 끄고 작업 폴더에만 쓰며 권한 상승은 사람에게 묻고 toolPolicy를 생략한다", () => {
     const plan = planWorker("codex", cwd, offline);
     expect(plan).toEqual({
       ok: true,
       providerOptions: {
         web_search: "disabled",
-        approval_policy: "never",
+        approval_policy: "on-request",
         sandbox_mode: "workspace-write",
         sandbox_workspace_write: { writable_roots: [cwd], network_access: false },
       },
@@ -60,38 +60,22 @@ describe("planWorker", () => {
 
   function claudePlan(network: NetworkGrant) {
     const plan = planWorker("claude", cwd, network);
-    expect(CLAUDE_DENY_MESSAGE).toMatch(/\S/);
     if (!plan.ok) throw new Error(plan.reason);
-    expect(plan.toolPolicy).toEqual({
-      preapproved: [],
-      unmatched: "deny",
-      denyMessage: CLAUDE_DENY_MESSAGE,
-    });
+    expect(plan.toolPolicy).toEqual({ preapproved: [], unmatched: "ask" });
     return plan.providerOptions;
   }
 
-  it("6.3절: claude는 인터넷을 끄면 WebFetch도 차단하고 allow를 생략한다", () => {
-    const options = claudePlan(offline);
-    expect(options).toHaveProperty("settings.permissions.deny", [
-      "WebSearch",
-      "Bash",
-      "PowerShell",
-      "WebFetch",
-    ]);
-    expect(options).not.toHaveProperty("settings.permissions.allow");
+  it("6.3절: claude는 인터넷을 끄면 아무것도 미리 허락하지 않는다", () => {
+    expect(claudePlan(offline)).toEqual({});
   });
 
-  it("6.3절: claude는 도메인 순서대로 WebFetch만 허용하고 검색과 셸을 차단한다", () => {
+  it("6.3절: claude는 도메인 순서대로 WebFetch만 미리 허락하고 deny를 두지 않는다", () => {
     const options = claudePlan(online);
-    expect(options).toHaveProperty("settings.permissions.deny", [
-      "WebSearch",
-      "Bash",
-      "PowerShell",
-    ]);
-    expect(options).toHaveProperty("settings.permissions.allow", [
-      "WebFetch(domain:docs.python.org)",
-      "WebFetch(domain:a.com)",
-    ]);
+    expect(options).toEqual({
+      settings: {
+        permissions: { allow: ["WebFetch(domain:docs.python.org)", "WebFetch(domain:a.com)"] },
+      },
+    });
   });
 
   it.each(["antigravity", "unknown"])("6.2·6.3절: 인터넷이 꺼져도 %s는 거절한다", (provider) => {
@@ -135,4 +119,22 @@ describe("네트워크 라벨", () => {
       });
     },
   );
+});
+
+describe("unsupervisedModeRefusal", () => {
+  it.each([
+    ["codex", "auto-review"],
+    ["claude", "auto"],
+  ])("6.5절: %s의 %s 모드는 자동 승인이라 거절한다", (provider, mode) => {
+    expect(unsupervisedModeRefusal(provider, mode)).toContain(`"${mode}"`);
+  });
+
+  it.each([
+    ["codex", "auto"],
+    ["claude", "acceptEdits"],
+    ["claude", "auto-review"],
+    ["codex", "constructor"],
+  ])("6.5절: %s의 %s 모드는 통과한다", (provider, mode) => {
+    expect(unsupervisedModeRefusal(provider, mode)).toBeNull();
+  });
 });

@@ -19,8 +19,24 @@ export const WORKER_PROVIDERS: Readonly<Record<string, string>> = {
   claude: "vc-claude",
 };
 
-export const CLAUDE_DENY_MESSAGE =
-  "This tool is not allowed for this job, so the request was denied; do not try to work around it by other means, and note what you could not do in your result.";
+/**
+ * 사람 대신 자동 판정이 권한 요청을 승인하는 모드. 목록 밖 요청은 하루가 Paseo 앱에서 직접 승인해야 하므로 쓰지 않는다.
+ * Codex auto-review는 네트워크 권한 상승을 자동 승인했다 (2026-12-14 실측). Claude auto는 실측하지 않았지만 같은 성격이다.
+ */
+const UNSUPERVISED_MODES: Readonly<Record<string, readonly string[]>> = {
+  codex: ["auto-review"],
+  claude: ["auto"],
+};
+
+/** 무인 승인 모드면 거절 사유, 아니면 null. provider는 지휘자가 쓰는 이름이다. */
+export function unsupervisedModeRefusal(provider: string, modeId: string): string | null {
+  if (
+    !(Object.hasOwn(UNSUPERVISED_MODES, provider) && UNSUPERVISED_MODES[provider]?.includes(modeId))
+  ) {
+    return null;
+  }
+  return `권한 모드 "${modeId}"는 권한 요청을 사람 대신 자동으로 승인해서 쓸 수 없습니다. mode를 생략하거나 다른 모드를 고르세요.`;
+}
 
 // config.systemPrompt가 일꾼에게 닿는 것을 확인한 공급자 (2026-12-14 실측). 나머지는 prompt 앞에 붙인다.
 const SYSTEM_PROMPT_PROVIDERS: ReadonlySet<string> = new Set(["codex", "claude", "antigravity"]);
@@ -185,6 +201,7 @@ export type NetworkPlan =
 /**
  * 공급자별 잠금 설정을 만든다. provider는 지휘자가 쓰는 이름이다.
  * 절대 선(웹 전체 접근 + 파일 쓰기를 함께 주지 않음)을 지킬 수단이 실측으로 확인된 조합만 ok로 돌린다.
+ * 열어 준 것 밖의 요청은 막지 않고 사람의 승인으로 넘긴다. 지휘자는 승인할 수 없다.
  */
 export function planWorker(provider: string, cwd: string, network: NetworkGrant): NetworkPlan {
   if (provider === "codex") {
@@ -199,8 +216,8 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
       ok: true,
       providerOptions: {
         web_search: "disabled",
-        // 모드가 auto-review여도 이 값이 우선해 샌드박스 밖 권한 상승이 생기지 않는다 (2026-12-14 실측).
-        approval_policy: "never",
+        // 샌드박스 밖 권한 상승은 Paseo 앱의 승인 요청으로 하루에게 간다 (2026-12-15 실측, auto 모드).
+        approval_policy: "on-request",
         // Paseo 경유 Codex는 이 값이 없으면 작업 폴더에도 쓰지 못한다 (2026-12-14 실측).
         sandbox_mode: "workspace-write",
         sandbox_workspace_write: { writable_roots: [cwd], network_access: false },
@@ -208,16 +225,13 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
     };
   }
   if (provider === "claude") {
-    // Windows에서는 Claude 샌드박스가 동작하지 않아 셸의 네트워크를 도메인으로 제한할 수 없다. 그래서 셸을 항상 막는다.
-    const deny = ["WebSearch", "Bash", "PowerShell"];
-    if (network.domains.length === 0) deny.push("WebFetch");
+    // 연 도메인만 미리 허락한다. 셸, 웹 검색, 목록 밖 도메인은 승인 요청이 되어 하루가 Paseo 앱에서 판단한다.
+    // Windows에서는 Claude 샌드박스가 동작하지 않아 셸의 네트워크를 도메인으로 제한할 수 없기 때문이다.
     const allow = network.domains.map((domain) => `WebFetch(domain:${domain})`);
     return {
       ok: true,
-      providerOptions: {
-        settings: { permissions: { deny, ...(allow.length > 0 ? { allow } : {}) } },
-      },
-      toolPolicy: { preapproved: [], unmatched: "deny", denyMessage: CLAUDE_DENY_MESSAGE },
+      providerOptions: allow.length > 0 ? { settings: { permissions: { allow } } } : {},
+      toolPolicy: { preapproved: [], unmatched: "ask" },
     };
   }
   return { ok: false, reason: providerRefusal(provider) };
