@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M2(역할, 여러 일 동시에 맡기기, 대기 도구)를 구현했고 실제 동작 확인이 남았다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M3(같은 일 여러 명, 결과 위치별 묶기)까지 구현하고 실제 동작을 확인했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -26,7 +26,7 @@ npm run build
 claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-company/dist/main.js
 ```
 
-도구는 여덟 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다.
+도구는 열 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다.
 
 | 도구 | 하는 일 |
 | --- | --- |
@@ -34,6 +34,8 @@ claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-com
 | `assign` | 일꾼 하나에게 일을 맡기고 바로 작업 ID를 돌려준다. `role`과 `provider` 중 하나만 넣는다 |
 | `assign_many` | 서로 다른 일 1~10개를 동시에 맡긴다. 한 항목이 실패해도 나머지는 시작한다 |
 | `wait` | 맡긴 일 중 하나라도 끝나면 답변과 함께 돌아온다. 한 번에 최대 45초 |
+| `assign_same` | 같은 지시를 일꾼 2~5명에게 맡긴다. 지시 끝에 지적 목록 형식(```findings JSON 블록)을 붙인다 |
+| `gather` | 맡긴 일이 전부 끝날 때까지 기다린 뒤 지적을 같은 위치(같은 파일, 3줄 이내)끼리 묶어 몇 명이 짚었는지와 함께 돌려준다. 형식을 어긴 답변은 원문으로 따로 준다 |
 | `status` | 상태(running, needs_permission, done, failed, cancelled)와 공급자 능력 |
 | `result` | 끝난 일의 마지막 답변. 기다리지 않는다 |
 | `steer` | 진행 중인 일에 지시를 덧붙인다 |
