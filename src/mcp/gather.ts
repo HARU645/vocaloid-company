@@ -50,18 +50,21 @@ type Unknown = GatherOutcome["unknown"][number];
 type Collected =
   | { kind: "parsed"; findings: Finding[] }
   | { kind: "unparsed"; reason: string; text: string }
-  | { kind: "not_done"; error: string | null }
+  | { kind: "not_done"; state: "failed" | "cancelled"; error: string | null }
   | { kind: "gone"; unknown: Unknown }
-  | { kind: "open" };
+  | { kind: "open"; state: "running" | "needs_permission" };
 
 function isNotFound(error: unknown): error is EngineError {
   return error instanceof EngineError && error.code === "job_not_found";
 }
 
 function clip(text: string): string {
-  return text.length > UNPARSED_TEXT_LIMIT
-    ? `${text.slice(0, UNPARSED_TEXT_LIMIT)}${TRUNCATED_MARK}`
-    : text;
+  if (text.length <= UNPARSED_TEXT_LIMIT) return text;
+  // 이모지 같은 서로게이트 쌍의 반쪽만 남지 않게 한 글자 앞에서 자른다.
+  const cut = /[\uD800-\uDBFF]/.test(text[UNPARSED_TEXT_LIMIT - 1] ?? "")
+    ? UNPARSED_TEXT_LIMIT - 1
+    : UNPARSED_TEXT_LIMIT;
+  return `${text.slice(0, cut)}${TRUNCATED_MARK}`;
 }
 
 export async function gatherFindings(
@@ -114,13 +117,19 @@ export async function gatherFindings(
   const collected = await Promise.all(
     known.map(async (status): Promise<Collected> => {
       if (status.state === "running" || status.state === "needs_permission") {
-        return { kind: "open" };
+        return { kind: "open", state: status.state };
       }
-      if (status.state === "cancelled") return { kind: "not_done", error: status.error };
+      if (status.state === "cancelled") {
+        return { kind: "not_done", state: "cancelled", error: status.error };
+      }
       try {
         const result = await engine.result(status.jobId);
-        if (status.state === "failed") {
-          return { kind: "not_done", error: result.error ?? status.error };
+        // 먼저 끝난 일은 다른 일을 기다리는 동안 다시 읽지 않는다. 그 사이 steer로 다시 돌기 시작했을 수 있어 result의 상태를 따른다.
+        if (result.state === "running" || result.state === "needs_permission") {
+          return { kind: "open", state: result.state };
+        }
+        if (result.state === "failed" || result.state === "cancelled") {
+          return { kind: "not_done", state: result.state, error: result.error ?? status.error };
         }
         const text = result.text ?? "";
         const parsed = parseFindings(text);
@@ -163,7 +172,7 @@ export async function gatherFindings(
       job_id: jobId,
       provider: status.provider,
       model: status.model,
-      state: status.state,
+      state: c.kind === "open" || c.kind === "not_done" ? c.state : status.state,
       findings: c.kind === "parsed" ? c.findings.length : null,
     });
     if (c.kind === "parsed") {
@@ -171,10 +180,8 @@ export async function gatherFindings(
     } else if (c.kind === "unparsed") {
       outcome.unparsed.push({ job_id: jobId, reason: c.reason, text: c.text });
     } else if (c.kind === "not_done") {
-      if (status.state === "failed" || status.state === "cancelled") {
-        outcome.not_done.push({ job_id: jobId, state: status.state, error: c.error });
-      }
-    } else if (status.state === "needs_permission") {
+      outcome.not_done.push({ job_id: jobId, state: c.state, error: c.error });
+    } else if (c.state === "needs_permission") {
       outcome.needs_attention.push({ job_id: jobId, state: "needs_permission" });
     } else {
       outcome.still_running.push(jobId);

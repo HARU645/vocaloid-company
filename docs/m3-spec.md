@@ -52,7 +52,8 @@ type ParseResult = { ok: true; findings: Finding[] } | { ok: false; reason: stri
 ```
 
 - 답변에서 ```` ```findings ```` 블록을 찾는다. 여러 개면 **마지막** 블록을 쓴다. 일꾼이 형식 예시를 본문에 인용할 수 있기 때문이다.
-- 블록 여는 줄은 ```` ```findings ```` 뒤에 공백만 올 수 있다. 닫는 줄은 ```` ``` ````이다. 줄바꿈은 `\n`과 `\r\n` 모두 받는다.
+- 블록 여는 줄은 ```` ```findings ```` 뒤에 공백만 올 수 있다. 닫는 줄은 ```` ``` ````이다. 두 줄 모두 앞에 공백(들여쓰기)이 있어도 받는다. 목록 안에 블록을 들여 쓰는 일꾼이 있기 때문이다. 줄바꿈은 `\n`과 `\r\n` 모두 받는다.
+- 여는 줄 뒤 닫는 줄이 나오기 전에 여는 줄이 또 나오면, 앞의 여는 줄은 버리고 새 여는 줄부터 다시 읽는다. 마지막 여는 줄이 닫히지 않으면 `ok: false`다.
 - 블록이 없거나, JSON이 아니거나, 배열이 아니거나, 항목 하나라도 위 표를 어기면 `ok: false`다. 일부 항목만 살리지 않는다. `reason`은 한국어 한 문장으로 무엇이 틀렸는지 적는다(어느 항목인지 index 포함).
 - 반환하는 `file`은 원문 그대로다(정규화는 묶을 때 한다). `content`는 앞뒤 공백을 자른다.
 
@@ -65,7 +66,7 @@ type ParseResult = { ok: true; findings: Finding[] } | { ok: false; reason: stri
 3. 연속된 `/`를 하나로 줄인다.
 4. 맨 앞의 `./`를 (반복해서) 뗀다.
 5. 소문자로 바꾼다. 하루의 PC가 Windows라 경로 대소문자를 구분하지 않는다.
-6. `cwd`가 있으면 `cwd`에도 1~5를 적용하고 끝의 `/`를 뗀 뒤, 경로가 `cwd + "/"`로 시작하면 그 부분을 뗀다. 절대 경로로 적은 일꾼과 상대 경로로 적은 일꾼을 같은 파일로 보기 위해서다.
+6. `cwd`가 있으면 `cwd`에도 1~5를 적용하고 끝의 `/`를 뗀 뒤, 경로가 `cwd + "/"`로 시작하면 그 부분을 뗀다. `cwd`가 `/`이면 뗀 결과가 빈 문자열이므로 경로 맨 앞의 `/`를 뗀다. 절대 경로로 적은 일꾼과 상대 경로로 적은 일꾼을 같은 파일로 보기 위해서다.
 7. 끝의 `/`를 뗀다.
 
 예: `normalizePath("D:\\Repo\\src\\A.ts", "d:/repo")` → `"src/a.ts"`, `normalizePath("./src//a.ts", null)` → `"src/a.ts"`.
@@ -89,7 +90,7 @@ interface FindingGroup {
 
 규칙:
 
-1. 각 지적의 파일을 그 보고의 `cwd`로 정규화한다.
+1. 각 지적의 파일을 그 보고의 `cwd`로 정규화한다. 정규화 결과가 빈 문자열이면(`./`, 작업 폴더 자체 등) 파일 없는 지적(규칙 4)으로 다룬다. `items`의 `file`, `line`은 원문 그대로 둔다.
 2. **줄 있는 지적**: 같은 파일끼리 줄 오름차순으로 정렬한다(같은 줄이면 입력 순서: 보고 순서, 그다음 보고 안 순서). 앞에서부터 묶음을 만든다. 묶음의 기준 줄은 묶음 첫 지적의 줄이다. 다음 지적의 줄 − 기준 줄 ≤ `lineWindow`이면 같은 묶음, 아니면 새 묶음을 시작한다. 연쇄로 늘어나지 않는다. 예: 창 3에서 40, 42, 44 → [40, 42], [44].
 3. **파일만 있고 줄 없는 지적**: 같은 파일의 줄 없는 지적끼리 한 묶음이다. 줄 있는 묶음과는 합치지 않는다. `lineFrom`, `lineTo`는 null.
 4. **파일 없는 지적**: 묶지 않는다. 지적 하나가 묶음 하나다. `file`, `lineFrom`, `lineTo`는 null.
@@ -124,6 +125,7 @@ interface FindingGroup {
 - 넣은 일이 **전부** 끝날 때까지(done, failed, cancelled) 또는 남은 일이 모두 `needs_permission`일 때까지 또는 시간이 다 될 때까지 기다린다. `wait`와 다르게 하나 끝났다고 돌아오지 않는다. 엔진 `status`를 `pollMs`마다 읽는다.
 - 시간이 다 되면 그때까지 끝난 일만으로 묶어 돌려준다. 다시 부르면 처음부터 다시 모은다(서버는 상태를 저장하지 않는다).
 - 끝난 일 각각:
+  - 분류는 `engine.result`가 돌려준 `state`를 따른다. 먼저 끝난 일은 다른 일을 기다리는 동안 다시 읽지 않으므로 그 사이 steer로 다시 돌기 시작했을 수 있다. result의 state가 running이면 `still_running`, needs_permission이면 `needs_attention`에 넣는다. `workers[].state`도 이 값이다.
   - `done`: `engine.result`의 `text`를 `parseFindings`로 읽는다. 성공하면 `WorkerReport`(cwd는 `status`의 cwd)로 묶기에 넣는다. 실패하면 `unparsed`에 넣는다.
   - `failed`, `cancelled`: `not_done`에 넣는다.
 - 모르는 ID는 `unknown`에 따로 담는다. 넣은 ID를 전부 모를 때만 호출이 `job_not_found`로 실패한다. 엔진이 꺼진 경우 같은 다른 오류는 호출 전체가 실패한다(`wait`와 같다). `status`와 `result` 사이에 일이 사라지면 그 일만 `unknown`으로 간다.
@@ -141,7 +143,7 @@ interface FindingGroup {
     severity,
     items: { job_id, provider, file, line, severity, content }[]
   }[],
-  unparsed: { job_id, reason, text }[],   // text는 앞 4000자. 넘으면 끝에 "…(잘림)"을 붙인다
+  unparsed: { job_id, reason, text }[],   // text는 앞 4000자(UTF-16 단위). 넘으면 끝에 "…(잘림)"을 붙인다. 4000번째 단위가 서로게이트 쌍의 앞쪽이면 3999에서 자른다
   not_done: { job_id, state, error }[],   // failed, cancelled
   needs_attention: { job_id, state: "needs_permission" }[],
   still_running: string[],

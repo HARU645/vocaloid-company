@@ -136,7 +136,18 @@ function lastFindingsBlock(text: string): { body: string; closed: boolean } | nu
       continue;
     }
     let end = i + 1;
-    while (end < lines.length && !CLOSE_LINE.test(lines[end] ?? "")) end += 1;
+    while (
+      end < lines.length &&
+      !CLOSE_LINE.test(lines[end] ?? "") &&
+      !OPEN_LINE.test(lines[end] ?? "")
+    ) {
+      end += 1;
+    }
+    // 닫히기 전에 새 여는 줄이 나오면 앞 블록은 버리고 새 블록부터 다시 읽는다. 닫히지 않은 인용 뒤의 진짜 블록을 놓치지 않기 위해서다.
+    if (end < lines.length && OPEN_LINE.test(lines[end] ?? "")) {
+      i = end;
+      continue;
+    }
     last = { body: lines.slice(i + 1, end).join("\n"), closed: end < lines.length };
     i = end + 1;
   }
@@ -157,9 +168,16 @@ export function normalizePath(file: string, cwd: string | null): string {
   let path = normalizeSteps(file);
   if (cwd !== null) {
     const base = normalizeSteps(cwd).replace(/\/+$/, "");
-    if (base !== "" && path.startsWith(`${base}/`)) path = path.slice(base.length + 1);
+    if (path.startsWith(`${base}/`)) path = path.slice(base.length + 1);
   }
   return path.replace(/\/+$/, "");
+}
+
+/** 정규화하면 빈 문자열이 되는 경로("./", 작업 폴더 자체 등)는 위치 없는 지적으로 다룬다. */
+function locationOf(file: string | null, cwd: string | null): string | null {
+  if (file === null) return null;
+  const path = normalizePath(file, cwd);
+  return path === "" ? null : path;
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
@@ -189,7 +207,7 @@ export function groupFindings(
     for (const finding of report.findings) {
       entries.push({
         seq: entries.length,
-        file: finding.file === null ? null : normalizePath(finding.file, report.cwd),
+        file: locationOf(finding.file, report.cwd),
         item: {
           jobId: report.jobId,
           file: finding.file,
