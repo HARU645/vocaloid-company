@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import {
+  CANCELLED_LABEL_KEY,
+  CLAUDE_DENY_MESSAGE,
+  fromPaseoProvider,
+  NETWORK_LABEL_KEY,
+  networkLabelValue,
+  planWorker,
+  readNetworkLabel,
+  toPaseoProvider,
+  WORKER_PROVIDERS,
+  withCancelledLabel,
+} from "../src/engine/paseo/mapping.js";
+import type { NetworkGrant } from "../src/engine/types.js";
+
+const cwd = "D:\\work\\review";
+const offline: NetworkGrant = { domains: [] };
+const online: NetworkGrant = { domains: ["docs.python.org", "a.com"] };
+
+describe("일꾼 전용 공급자", () => {
+  it("6.1절: codex와 claude만 일꾼 전용 이름으로 왕복 변환한다", () => {
+    const providers = { codex: "vc-codex", claude: "vc-claude" };
+    expect(WORKER_PROVIDERS).toEqual(providers);
+    for (const [name, worker] of Object.entries(providers)) {
+      expect(toPaseoProvider(name)).toBe(worker);
+      expect(fromPaseoProvider(worker)).toBe(name);
+    }
+  });
+
+  it.each(["antigravity", "vc-other", "constructor"])(
+    "6.1절: 미등록 이름 %s는 보낼 때 null이고 읽을 때 원래 이름이다",
+    (name) => {
+      expect(toPaseoProvider(name)).toBeNull();
+      expect(fromPaseoProvider(name)).toBe(name);
+    },
+  );
+});
+
+describe("planWorker", () => {
+  it("6.3절: codex는 검색·승인·네트워크를 끄고 작업 폴더에만 쓰며 toolPolicy를 생략한다", () => {
+    const plan = planWorker("codex", cwd, offline);
+    expect(plan).toEqual({
+      ok: true,
+      providerOptions: {
+        web_search: "disabled",
+        approval_policy: "never",
+        sandbox_mode: "workspace-write",
+        sandbox_workspace_write: { writable_roots: [cwd], network_access: false },
+      },
+    });
+    expect(plan).not.toHaveProperty("toolPolicy");
+  });
+
+  it("6.3절: codex에 도메인을 요청하면 거절한다", () => {
+    expect(planWorker("codex", cwd, online)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/\S/),
+    });
+  });
+
+  function claudePlan(network: NetworkGrant) {
+    const plan = planWorker("claude", cwd, network);
+    expect(CLAUDE_DENY_MESSAGE).toMatch(/\S/);
+    if (!plan.ok) throw new Error(plan.reason);
+    expect(plan.toolPolicy).toEqual({
+      preapproved: [],
+      unmatched: "deny",
+      denyMessage: CLAUDE_DENY_MESSAGE,
+    });
+    return plan.providerOptions;
+  }
+
+  it("6.3절: claude는 인터넷을 끄면 WebFetch도 차단하고 allow를 생략한다", () => {
+    const options = claudePlan(offline);
+    expect(options).toHaveProperty("settings.permissions.deny", [
+      "WebSearch",
+      "Bash",
+      "PowerShell",
+      "WebFetch",
+    ]);
+    expect(options).not.toHaveProperty("settings.permissions.allow");
+  });
+
+  it("6.3절: claude는 도메인 순서대로 WebFetch만 허용하고 검색과 셸을 차단한다", () => {
+    const options = claudePlan(online);
+    expect(options).toHaveProperty("settings.permissions.deny", [
+      "WebSearch",
+      "Bash",
+      "PowerShell",
+    ]);
+    expect(options).toHaveProperty("settings.permissions.allow", [
+      "WebFetch(domain:docs.python.org)",
+      "WebFetch(domain:a.com)",
+    ]);
+  });
+
+  it.each(["antigravity", "unknown"])("6.2·6.3절: 인터넷이 꺼져도 %s는 거절한다", (provider) => {
+    expect(planWorker(provider, cwd, offline)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/\S/),
+    });
+  });
+});
+
+describe("네트워크 라벨", () => {
+  it("6.4절: 도메인 순서를 지켜 쉼표로 연결하고 같은 값으로 읽는다", () => {
+    expect(NETWORK_LABEL_KEY).toBe("vocaloid-company-network");
+    const value = networkLabelValue(online);
+    expect(value).toBe("docs.python.org,a.com");
+    expect(readNetworkLabel({ [NETWORK_LABEL_KEY]: value })).toEqual(online);
+  });
+
+  it("6.4절: 라벨 목록이나 네트워크 키가 없으면 기록 없음으로 읽는다", () => {
+    expect(readNetworkLabel(undefined)).toBeNull();
+    expect(readNetworkLabel({ "vocaloid-company": "job" })).toBeNull();
+  });
+
+  it("6.4절: 인터넷 꺼짐은 빈 문자열로 저장하고 빈 도메인 목록으로 읽는다", () => {
+    expect(networkLabelValue(offline)).toBe("");
+    expect(readNetworkLabel({ [NETWORK_LABEL_KEY]: "" })).toEqual({ domains: [] });
+  });
+
+  it.each(["docs.python.org,a.com", ""])(
+    "6.4절: 중단과 재개 뒤에도 네트워크 라벨 %j가 남는다",
+    (value) => {
+      const labels = { "vocaloid-company": "job", "vocaloid-company-network": value };
+      const cancelled = withCancelledLabel(labels, true);
+      expect(cancelled).toMatchObject({
+        [CANCELLED_LABEL_KEY]: "true",
+        "vocaloid-company-network": value,
+      });
+      expect(withCancelledLabel(cancelled, false)).toMatchObject({
+        [CANCELLED_LABEL_KEY]: "false",
+        "vocaloid-company-network": value,
+      });
+    },
+  );
+});

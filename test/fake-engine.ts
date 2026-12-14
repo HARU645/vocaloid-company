@@ -5,11 +5,13 @@ import {
   type JobState,
   type JobStatus,
   type ModeCheck,
+  type NetworkGrant,
   type StartJobInput,
 } from "../src/engine/types.js";
 
 interface FakeJob {
   input: StartJobInput;
+  network: NetworkGrant | null;
   state: JobState;
   text: string | null;
   error: string | null;
@@ -24,6 +26,7 @@ export class FakeEngine implements Engine {
   readonly dangerousModes = new Set(["full-access", "bypassPermissions"]);
   available = true;
   steerDelivery: "applied" | "queued" = "applied";
+  startCalls = 0;
   statusCalls = 0;
   private next = 1;
 
@@ -43,16 +46,40 @@ export class FakeEngine implements Engine {
     this.get(jobId).state = state;
   }
 
+  markLegacy(jobId: string): void {
+    this.get(jobId).network = null;
+  }
+
   async start(input: StartJobInput): Promise<{ jobId: string }> {
+    this.startCalls++;
     const mode = await this.checkMode(input.provider, input.mode);
     if (!mode.ok) throw new EngineError("invalid_input", mode.reason);
+    if (input.provider === "codex" && input.network?.domains.length) {
+      throw new EngineError(
+        "invalid_input",
+        "Codex 일꾼에게는 인터넷을 열 수 없습니다. 인터넷이 필요한 일은 claude에게 맡기세요.",
+      );
+    }
     const jobId = `job-${this.next++}`;
-    this.jobs.set(jobId, { input, state: "running", text: null, error: null, steers: [] });
+    this.jobs.set(jobId, {
+      input,
+      network: input.network,
+      state: "running",
+      text: null,
+      error: null,
+      steers: [],
+    });
     return { jobId };
   }
 
   async checkMode(provider: string, mode?: string): Promise<ModeCheck> {
     this.assertAvailable();
+    if (provider === "antigravity") {
+      return {
+        ok: false,
+        reason: "Gemini 일꾼은 v1에서 맡길 수 없습니다. 다른 공급자를 고르세요.",
+      };
+    }
     if (!this.providers.has(provider)) {
       return { ok: false, reason: `공급자 "${provider}"가 없습니다. 공급자 이름을 확인하세요.` };
     }
@@ -84,6 +111,7 @@ export class FakeEngine implements Engine {
       model: job.input.model ?? null,
       mode: job.input.mode ?? null,
       cwd: job.input.cwd,
+      network: job.network,
       createdAt: null,
       updatedAt: null,
       error: job.error,
@@ -97,6 +125,7 @@ export class FakeEngine implements Engine {
       jobId,
       state: job.state,
       text: job.state === "done" ? job.text : null,
+      network: job.network,
       error: job.error,
     };
   }
