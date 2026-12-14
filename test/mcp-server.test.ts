@@ -25,10 +25,19 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe("MCP tools", () => {
-  it("lists the four M1 tools with read-only hints on status and result", async () => {
+  it("lists the tools with read-only hints on status and result", async () => {
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((t) => [t.name, t]));
-    expect([...byName.keys()].sort()).toEqual(["assign", "cancel", "result", "status"]);
+    expect([...byName.keys()].sort()).toEqual([
+      "assign",
+      "assign_many",
+      "cancel",
+      "result",
+      "roles",
+      "status",
+      "steer",
+      "wait",
+    ]);
     expect(byName.get("status")?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get("result")?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get("assign")?.annotations?.readOnlyHint).not.toBe(true);

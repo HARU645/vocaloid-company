@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M1(일 하나 맡기기)까지 끝났다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M2(역할, 여러 일 동시에 맡기기, 대기 도구)를 구현했고 실제 동작 확인이 남았다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -26,11 +26,52 @@ npm run build
 claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-company/dist/main.js
 ```
 
-도구는 네 개다.
+도구는 여덟 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다.
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `assign` | 일꾼 하나에게 일을 맡기고 바로 작업 ID를 돌려준다 |
+| `roles` | 역할 목록과 지휘용 메모(`when_to_use`), 잘못된 역할 파일과 이유, 읽은 폴더 |
+| `assign` | 일꾼 하나에게 일을 맡기고 바로 작업 ID를 돌려준다. `role`과 `provider` 중 하나만 넣는다 |
+| `assign_many` | 서로 다른 일 1~10개를 동시에 맡긴다. 한 항목이 실패해도 나머지는 시작한다 |
+| `wait` | 맡긴 일 중 하나라도 끝나면 답변과 함께 돌아온다. 한 번에 최대 45초 |
 | `status` | 상태(running, needs_permission, done, failed, cancelled)와 공급자 능력 |
 | `result` | 끝난 일의 마지막 답변. 기다리지 않는다 |
+| `steer` | 진행 중인 일에 지시를 덧붙인다 |
 | `cancel` | 진행 중인 일을 중단한다 |
+
+## 역할
+
+역할은 Markdown 파일 하나다. 파일 이름이 역할 이름이고(영어 소문자, 숫자, 하이픈), 본문이 일꾼에게 주는 기본 지시문이다.
+
+```markdown
+---
+provider: codex
+model: gpt-6.2-astra
+thinking: medium
+mode: auto
+when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
+---
+너는 구현 담당이다. 지시받은 범위 안에서 코드를 고치고 테스트를 돌린다.
+```
+
+| 필드 | 필수 | 내용 |
+| --- | --- | --- |
+| `provider` | 예 | `codex`, `claude`, `antigravity`(Gemini) |
+| `when_to_use` | 예 | 지휘자가 역할을 고를 때 읽는 메모 |
+| `model` | 아니오 | 생략하면 공급자 기본 모델 |
+| `thinking` | 아니오 | 사고 수준. 생략하면 공급자 기본값 |
+| `mode` | 아니오 | 권한 모드. 생략하면 파일 수정은 되고 위험 단계는 아닌 모드. 위험 단계 모드는 거절된다 |
+
+역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 3개(implementer, reviewer, reader)를 복사해 시작한다.
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.vocaloid-company\roles"
+Copy-Item D:\haru\claude_code_project\vocaloid-company\roles.example\*.md "$env:USERPROFILE\.vocaloid-company\roles\"
+```
+
+파일을 고치면 다음 도구 호출부터 반영된다. 서버를 다시 시작하지 않아도 된다. 잘못된 파일은 `roles` 도구의 `invalid`에 이유와 함께 나온다.
+
+| 환경 변수 | 내용 |
+| --- | --- |
+| `VOCALOID_ROLES_DIR` | 역할 폴더를 바꾼다 |
+| `VOCALOID_WAIT_MAX_SECONDS` | `wait` 한 번의 상한(초). 기본 45 |
