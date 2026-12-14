@@ -74,13 +74,23 @@ export async function waitForJobs(
 
     const timedOut = clock.now() >= deadline;
     if (terminal.length > 0 || attention.length > 0 || running.length === 0 || timedOut) {
-      const finished = await Promise.all(
+      const results = await Promise.all(
         terminal.map(async ({ jobId, state }) => {
           if (state === "cancelled") return { job_id: jobId, state, text: null, error: null };
-          const r = await engine.result(jobId);
-          return { job_id: jobId, state: r.state, text: r.text, error: r.error };
+          try {
+            const r = await engine.result(jobId);
+            return { job_id: jobId, state: r.state, text: r.text, error: r.error };
+          } catch (error) {
+            // status와 result 사이에 일이 사라지면 그 일만 unknown으로 돌리고, 다른 일의 결과는 그대로 돌려준다.
+            if (error instanceof EngineError && error.code === "job_not_found") {
+              unknown.push({ job_id: jobId, ...errorPayload(error) });
+              return null;
+            }
+            throw error;
+          }
         }),
       );
+      const finished = results.filter((r): r is NonNullable<typeof r> => r !== null);
       return {
         finished,
         needs_attention: attention.map((s) => ({ job_id: s.jobId, state: "needs_permission" })),

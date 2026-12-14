@@ -150,6 +150,28 @@ describe("wait", () => {
     });
   });
 
+  it("keeps other finished results when a job vanishes between status and result", async () => {
+    const kept = await start();
+    const vanished = await start();
+    engine.finish(kept, "kept answer");
+    engine.finish(vanished, "lost answer");
+    const original = engine.result.bind(engine);
+    vi.spyOn(engine, "result").mockImplementation(async (jobId) => {
+      if (jobId === vanished) {
+        const { EngineError } = await import("../src/engine/types.js");
+        throw new EngineError("job_not_found", "사라진 작업입니다. 다시 확인하세요.");
+      }
+      return original(jobId);
+    });
+    expect(await call("wait", { job_ids: [kept, vanished] })).toMatchObject({
+      isError: false,
+      data: {
+        finished: [{ job_id: kept, state: "done", text: "kept answer" }],
+        unknown: [{ job_id: vanished, error: "job_not_found" }],
+      },
+    });
+  });
+
   it("returns job_not_found when every ID is unknown", async () => {
     expect(await call("wait", { job_ids: ["missing", "absent"] })).toMatchObject({
       isError: true,

@@ -62,6 +62,12 @@
 - 중단한 Codex 에이전트에 steer를 보내면 새 턴이 돌고 답변이 나온다(영수증 `applied`). 어댑터가 라벨을 `false`로 되돌린 뒤 상태는 `done`이었다.
 - 확인하지 못한 것: Paseo 앱(데몬) 자체를 껐다 켠 뒤에도 라벨이 남는지. 새 연결까지만 확인했다. `updateAgent`는 `cancelAgent`와 같은 내부 경로(`internal/daemon-client`)다.
 
+### M2 완료 확인 (2026-12-14)
+
+- 빌드한 서버를 stdio MCP 클라이언트로 붙여 `assign_many`로 역할 3개(implementer=Codex, reviewer=Claude, reader=Gemini)를 동시에 맡겼다. `wait`를 반복해 끝난 순서(reader 15초, implementer 17초, reviewer 25초)대로 결과를 받았다.
+- Codex `auto` 모드: 작업 폴더에 파일을 쓰는 셸 명령마다 "현재 폴더가 읽기 전용"이라며 승인을 요청했다(`needs_permission`). 같은 지시를 `auto-review` 모드로 주면 승인 없이 파일을 만들고 끝났다.
+- 중단한 일을 새 서버 프로세스에서 조회하면 `cancelled`였다. 같은 시점에 Paseo 상태는 `idle`(라벨이 없으면 done으로 읽히는 값)이었다.
+
 ## 외부 앱의 MCP 지원 (2026-12-14 확인)
 
 - ChatGPT: 개발자 모드에서 원격 MCP(SSE, streamable HTTP), OAuth 또는 무인증, Secure MCP Tunnel. `readOnlyHint`가 없는 도구는 쓰기로 보고 확인을 받는다. [문서](https://developers.openai.com/api/docs/guides/developer-mode)
