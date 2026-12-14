@@ -113,6 +113,7 @@ export const WORKER_PROVIDERS: Readonly<Record<string, string>> = { codex: "vc-c
 - `vc-*` 공급자는 하루의 `~/.paseo/config.json`에 있다. MCP 서버와 플러그인이 없는 별도 설정 폴더(`CODEX_HOME`, `CLAUDE_CONFIG_DIR`)를 쓴다. 설정 방법은 README에 적는다.
 - `vc-*`의 모드를 읽지 못하면(공급자 없음) 거절 메시지에 "Paseo에 일꾼용 공급자 vc-codex(또는 vc-claude)가 없습니다. README의 '일꾼 전용 공급자' 절대로 추가하세요"를 담는다.
 - 상태 출력의 `provider`는 지휘자가 쓰는 이름(`codex`, `claude`)으로 되돌려 보인다. Paseo 스냅샷의 공급자가 `vc-codex`면 `codex`로 바꾼다. 모르는 이름은 그대로 둔다.
+- 순수 함수: `toPaseoProvider(provider: string): string | null`(`WORKER_PROVIDERS`에 없으면 null), `fromPaseoProvider(paseoProvider: string): string`(`vc-codex`→`codex`, `vc-claude`→`claude`, 그 밖은 그대로).
 
 ### 6.2 공급자 거절
 
@@ -162,7 +163,8 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
 
 - 키 `vocaloid-company-network`(export 상수 `NETWORK_LABEL_KEY`). 값은 도메인을 `,`로 이은 문자열, 꺼짐은 빈 문자열.
 - `agents.create`의 `labels`에 소유 라벨과 함께 넣는다.
-- `readNetworkLabel(labels)`: 키가 없으면 `null`, 빈 문자열이면 `{domains: []}`, 아니면 `,`로 나눈 배열.
+- `networkLabelValue(grant: NetworkGrant): string`: 도메인을 `,`로 이은 값.
+- `readNetworkLabel(labels: Record<string, string> | undefined): NetworkGrant | null`: 키가 없으면 `null`, 빈 문자열이면 `{domains: []}`, 아니면 `,`로 나눈 배열.
 - `withCancelledLabel` 등 라벨을 다시 쓰는 곳은 기존 라벨 전체를 함께 보내므로 네트워크 라벨도 남는다. 이 성질을 테스트한다.
 - `status`, `result`는 스냅샷 라벨에서 `network`를 읽는다.
 
