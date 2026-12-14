@@ -1,0 +1,46 @@
+# vocaloid-company 작업 지침
+
+Claude Code와 Codex가 함께 읽는 지침이다. Claude 전용 내용은 `CLAUDE.md`에 둔다.
+
+## 이 저장소
+
+Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 지휘자(대화 중인 Claude나 GPT)가 하루의 PC에서 도는 코딩 에이전트에게 역할을 나눠 일을 맡긴다. 엔진은 Paseo 데몬을 우리 인터페이스 뒤에 둔다.
+
+## 세션 시작 시 읽을 것
+
+1. `docs/intent.md`: 확정 방향, 절대 선, 하지 않는 것
+2. `docs/milestones.md`: 이번 세션의 마일스톤과 완료 기준
+3. `docs/decisions.md`: 지금까지의 결정과 이유
+4. 필요할 때 `docs/paseo-notes.md`: Paseo 참고 지점
+
+## 지켜야 할 것
+
+- `docs/intent.md`의 절대 선을 코드와 테스트로 지킨다. "웹 전체 접근 + 파일 쓰기"를 한 일꾼에게 함께 주는 경로를 만들지 않는다.
+- 기존 relay(codex-relay, agy-relay)의 구조, 프로필 이름, 템플릿을 가져오지 않는다.
+- Paseo 의존은 엔진 어댑터 한 곳(`src/engine/paseo/` 예정) 안에만 둔다. 다른 모듈은 엔진 인터페이스만 안다.
+- 이번 마일스톤 범위 밖의 기능을 미리 만들지 않는다.
+- 설계 결정을 바꾸거나 새로 정하면 `docs/decisions.md`에 날짜와 이유를 남긴다.
+- 마일스톤을 마치면 `docs/milestones.md`의 상태를 갱신한다.
+
+## 명령
+
+| 목적 | 명령 |
+| --- | --- |
+| 전체 검사 | `npm run check` (typecheck, lint, test) |
+| 빌드 | `npm run build` |
+| 테스트 | `npm test` |
+| 포맷 | `npm run format` |
+
+커밋 전에 `npm run check`가 통과해야 한다. CI는 Ubuntu와 Windows에서 같은 검사를 돌린다.
+
+## 코드 규칙
+
+- TypeScript strict, ESM, Node 22 이상. 입력 검증은 zod.
+- 포맷과 린트는 Biome. 들여쓰기 2칸, 큰따옴표.
+- 사용자에게 보이는 오류 메시지는 원인과 다음 할 일을 한 문장씩 담는다. 예: Paseo 데몬이 꺼져 있으면 그렇게 말하고 켜는 방법을 안내한다.
+- 주석은 코드가 보여 주지 못하는 이유만 적는다.
+- 하루의 PC는 Windows다. 경로, 프로세스 실행, 줄바꿈에서 Windows를 깨지 않게 한다.
+
+## 문서 문체
+
+문서는 한국어 보고체로 쓴다. 짧은 문장, 구체적인 숫자와 이름, 장식 없는 서식.
