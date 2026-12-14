@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M3(같은 일 여러 명, 결과 위치별 묶기)까지 구현하고 실제 동작을 확인했다. M4(작업별 인터넷 권한, 일꾼 전용 공급자)는 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 구현하고 실제 동작을 확인했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -80,16 +80,34 @@ claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-com
       "vc-codex": {
         "extends": "codex",
         "label": "Codex (vocaloid-company)",
-        "env": { "CODEX_HOME": "%USERPROFILE%\\.vocaloid-company\\worker-homes\\codex" }
+        "env": { "CODEX_HOME": "%USERPROFILE%\\.vocaloid-company\\worker-homes\\codex" },
+        "paseoTools": { "enabled": false }
       },
       "vc-claude": {
         "extends": "claude",
         "label": "Claude (vocaloid-company)",
-        "env": { "CLAUDE_CONFIG_DIR": "%USERPROFILE%\\.vocaloid-company\\worker-homes\\claude" }
+        "env": {
+          "CLAUDE_CONFIG_DIR": "%USERPROFILE%\\.vocaloid-company\\worker-homes\\claude",
+          "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+        },
+        "paseoTools": { "enabled": false }
       }
     }
   }
 }
+```
+
+- `paseoTools.enabled: false`: Paseo가 일꾼에게 자기 도구(에이전트 만들기, 터미널 등)를 주지 않게 한다.
+- `ENABLE_CLAUDEAI_MCP_SERVERS: "false"`: claude.ai 계정에 붙인 커넥터(Gmail, Slack, Drive 등)를 일꾼에게 주지 않는다.
+
+전용 Codex 폴더에는 `config.toml`을 두고 아래 두 설정만 넣는다. 첫째가 없으면 작업 폴더에 쓰지 못하고, 둘째가 없으면 ChatGPT 앱 커넥터가 일꾼에게 보인다(2026-12-14 실측).
+
+```toml
+[windows]
+sandbox = "elevated"
+
+[features]
+apps = false
 ```
 
 두 폴더에는 MCP 서버와 플러그인을 넣지 않는다. 폴더마다 로그인을 한 번 한다. `claude`가 열리면 `/login`을 입력한다.
