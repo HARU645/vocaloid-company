@@ -31,7 +31,9 @@ describe("MCP tools", () => {
     expect([...byName.keys()].sort()).toEqual([
       "assign",
       "assign_many",
+      "assign_same",
       "cancel",
+      "gather",
       "result",
       "roles",
       "status",
@@ -40,6 +42,7 @@ describe("MCP tools", () => {
     ]);
     expect(byName.get("status")?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get("result")?.annotations?.readOnlyHint).toBe(true);
+    expect(byName.get("gather")?.annotations?.readOnlyHint).toBe(true);
     expect(byName.get("assign")?.annotations?.readOnlyHint).not.toBe(true);
   });
 

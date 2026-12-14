@@ -2,8 +2,16 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { type Engine, EngineError } from "../engine/types.js";
+import { FINDINGS_INSTRUCTION } from "../review/findings.js";
 import { loadRoles, type RoleSet, resolveRolesDir } from "../roles/roles.js";
-import { assignItemSchema, assignItemShape, toStartInput, usesRole } from "./assign.js";
+import {
+  type AssignItem,
+  assignItemSchema,
+  assignItemShape,
+  toStartInput,
+  usesRole,
+} from "./assign.js";
+import { gatherFindings } from "./gather.js";
 import { errorPayload, run } from "./tool-result.js";
 import {
   clampWaitSeconds,
@@ -15,7 +23,7 @@ import {
 } from "./wait.js";
 
 export const SERVER_NAME = "vocaloid-company";
-export const SERVER_VERSION = "0.2.0";
+export const SERVER_VERSION = "0.3.0";
 
 export interface ServerOptions {
   /** 역할 파일 폴더. 생략하면 VOCALOID_ROLES_DIR, 그것도 없으면 홈 폴더의 .vocaloid-company/roles */
@@ -28,7 +36,10 @@ export interface ServerOptions {
 }
 
 const FLOW =
-  "권장 흐름: roles로 역할을 고른다 → assign 또는 assign_many로 맡긴다 → wait로 기다린다(끝난 일이 나오면 남은 ID로 다시 wait) → 필요하면 result로 답변을 다시 읽는다.";
+  "권장 흐름: roles로 역할을 고른다 → assign 또는 assign_many로 맡긴다 → wait로 기다린다(끝난 일이 나오면 남은 ID로 다시 wait) → 필요하면 result로 답변을 다시 읽는다. 코드 리뷰처럼 같은 일을 여러 명에게 맡길 때: assign_same으로 맡긴다 → 받은 job_ids로 gather를 부른다(still_running이 남아 있으면 같은 job_ids로 다시 gather).";
+
+const { role, provider, model, thinking, mode, title } = assignItemShape;
+const sameWorkerSchema = z.object({ role, provider, model, thinking, mode });
 
 const jobIdInput = z.object({
   job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),
@@ -108,22 +119,88 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     async ({ items }) =>
       run(async () => {
         const roles = items.some(usesRole) ? await loadRoles(rolesDir) : null;
-        const results = await Promise.all(
-          items.map(async (item, index) => {
-            try {
-              const { jobId } = await engine.start(toStartInput(item, roles));
-              return {
-                index,
-                job_id: jobId,
-                ...(item.role !== undefined ? { role: item.role } : {}),
-              };
-            } catch (error) {
-              return { index, ...errorPayload(error) };
-            }
-          }),
-        );
+        const results = await startAll(engine, items, roles);
         const started = results.filter((r) => "job_id" in r).length;
         return { started, failed: results.length - started, results };
+      }),
+  );
+
+  server.registerTool(
+    "assign_same",
+    {
+      title: "같은 일 여러 명에게 맡기기",
+      description: `같은 지시를 일꾼 2~5명에게 동시에 맡긴다. 코드 리뷰처럼 여러 시각이 필요한 일에 쓴다. 공급자가 다른 일꾼을 섞을수록 서로 다른 시각을 얻는다. 지시문 끝에는 지적 목록 형식(findings 블록: 파일, 줄, 심각도, 내용) 안내가 자동으로 붙으므로 형식을 따로 적지 않는다. 한 일꾼이 시작에 실패해도 나머지는 그대로 시작하고, results에 index와 함께 job_id 또는 error·message를 돌려준다. 흐름: assign_same → 돌려받은 job_ids를 그대로 gather에 넣는다 → still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다. ${FLOW}`,
+      inputSchema: z.object({
+        prompt: z.string().min(1).describe("모든 일꾼에게 줄 같은 지시문"),
+        cwd: z
+          .string()
+          .min(1)
+          .describe("모든 일꾼이 작업할 폴더의 절대 경로 (하루의 Windows PC 기준)"),
+        workers: z
+          .array(sameWorkerSchema)
+          .min(2)
+          .max(5)
+          .describe(
+            "일꾼 목록. 항목마다 role과 provider 중 하나만 넣는다. 순서가 결과의 index가 된다",
+          ),
+        title: title.describe("Paseo 앱에 보일 짧은 제목. 모든 일꾼에 같은 제목이 붙는다"),
+      }),
+    },
+    async ({ prompt, cwd, workers, title }) =>
+      run(async () => {
+        const fullPrompt = `${prompt}\n\n${FINDINGS_INSTRUCTION}`;
+        const items = workers.map((worker) => ({
+          ...worker,
+          prompt: fullPrompt,
+          cwd,
+          ...(title !== undefined ? { title } : {}),
+        }));
+        const roles = items.some(usesRole) ? await loadRoles(rolesDir) : null;
+        const results = await startAll(engine, items, roles);
+        const jobIds = results.flatMap((r) => ("job_id" in r ? [r.job_id] : []));
+        return {
+          started: jobIds.length,
+          failed: results.length - jobIds.length,
+          job_ids: jobIds,
+          results,
+        };
+      }),
+  );
+
+  server.registerTool(
+    "gather",
+    {
+      title: "같은 일의 결과 모아 묶기",
+      description: `assign_same으로 맡긴 일이 전부 끝날 때까지(done, failed, cancelled) 기다린 뒤, 일꾼들의 지적을 같은 위치(같은 파일, 가까운 줄)끼리 묶어 돌려준다. 묶기는 코드가 규칙대로 하고 판단은 하지 않는다. groups는 여러 일꾼이 함께 짚은 위치가 먼저 나오고, reporters는 그 위치를 짚은 일꾼 수, of는 형식대로 답한 일꾼 수다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 다 끝나지 않으면 그때까지 끝난 일만 묶어 돌려준다. still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다(매번 처음부터 다시 모은다). complete가 true면 더 기다릴 일이 없다. unparsed는 답변이 형식에 맞지 않아 묶지 못한 일이다. unparsed의 text를 직접 읽거나 steer로 형식대로 다시 써 달라고 요청한다. not_done은 실패했거나 중단된 일이다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단한다. 모르는 작업 ID는 unknown에 따로 나온다.`,
+      inputSchema: z.object({
+        job_ids: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(10)
+          .describe("assign_same이 돌려준 job_ids. 중복은 하나로 본다"),
+        timeout_seconds: z
+          .number()
+          .positive()
+          .optional()
+          .describe(`기다릴 최대 시간(초). 생략하거나 상한보다 크면 ${waitMaxSeconds}초`),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ job_ids, timeout_seconds }) =>
+      run(async () => {
+        const timeoutSeconds = clampWaitSeconds(timeout_seconds, waitMaxSeconds);
+        const outcome = await gatherFindings(engine, job_ids, {
+          timeoutMs: timeoutSeconds * 1000,
+          pollMs: waitPollMs,
+          clock,
+        });
+        if (outcome.workers.length === 0) {
+          throw new EngineError(
+            "job_not_found",
+            `넣은 작업 ID를 하나도 찾지 못했습니다 (${outcome.unknown.map((u) => u.job_id).join(", ")}). assign_same이 돌려준 job_ids를 그대로 넣었는지 확인하세요.`,
+          );
+        }
+        return { ...outcome, timeout_seconds: timeoutSeconds };
       }),
   );
 
@@ -239,6 +316,28 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
   );
 
   return server;
+}
+
+type StartOutcome =
+  | { index: number; job_id: string; role?: string }
+  | { index: number; error: string; message: string };
+
+/** 여러 일을 동시에 시작한다. 한 항목의 실패가 나머지를 막지 않게 항목마다 오류를 따로 담는다. */
+function startAll(
+  engine: Engine,
+  items: readonly AssignItem[],
+  roles: RoleSet | null,
+): Promise<StartOutcome[]> {
+  return Promise.all(
+    items.map(async (item, index): Promise<StartOutcome> => {
+      try {
+        const { jobId } = await engine.start(toStartInput(item, roles));
+        return { index, job_id: jobId, ...(item.role !== undefined ? { role: item.role } : {}) };
+      } catch (error) {
+        return { index, ...errorPayload(error) };
+      }
+    }),
+  );
 }
 
 interface CheckedRoles {
