@@ -22,6 +22,8 @@ export interface StartJobInput {
   /** 작업 폴더 (절대 경로) */
   cwd: string;
   prompt: string;
+  /** 역할의 기본 지시문. 공급자가 시스템 프롬프트를 받지 못하면 어댑터가 prompt 앞에 붙인다 */
+  systemPrompt?: string;
   title?: string;
 }
 
@@ -48,8 +50,13 @@ export interface JobResult {
 
 export type SteerDelivery = "applied" | "queued";
 
+/** 권한 모드 검사 결과. 일을 시작하지 않고 start와 같은 기준으로 판정한다. */
+export type ModeCheck = { ok: true; mode: string } | { ok: false; reason: string };
+
 export interface Engine {
   start(input: StartJobInput): Promise<{ jobId: string }>;
+  /** 공급자와 권한 모드를 start가 받아 줄지 미리 본다. mode를 생략하면 기본으로 골라질 모드를 돌려준다. */
+  checkMode(provider: string, mode?: string): Promise<ModeCheck>;
   steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }>;
   cancel(jobId: string): Promise<void>;
   status(jobId: string): Promise<JobStatus>;

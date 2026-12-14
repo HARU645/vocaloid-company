@@ -9,17 +9,21 @@ import {
   EngineError,
   type JobResult,
   type JobStatus,
+  type ModeCheck,
   type StartJobInput,
   type SteerDelivery,
 } from "../types.js";
 import {
+  applySystemPrompt,
   chooseMode,
+  hasCancelledLabel,
   isOwnedAgent,
   OWNER_LABEL_KEY,
   OWNER_LABEL_VALUE,
   pickDefaultModel,
   toCapabilities,
   toJobState,
+  withCancelledLabel,
 } from "./mapping.js";
 
 export const DEFAULT_PASEO_URL = "ws://127.0.0.1:6767/ws";
@@ -48,18 +52,10 @@ export class PaseoEngine implements Engine {
     await assertDirectory(input.cwd);
     const api = await this.connect();
     return this.call(async () => {
-      const [modes, models] = await Promise.all([
-        api.providers.listModes(input.provider),
+      const [mode, models] = await Promise.all([
+        this.resolveMode(api, input.provider, input.mode),
         input.model === undefined ? api.providers.listModels(input.provider) : null,
       ]);
-      const modeList = modes.modes ?? [];
-      if (modes.error || modeList.length === 0) {
-        throw new EngineError(
-          "invalid_input",
-          `공급자 "${input.provider}"의 권한 모드를 읽지 못했습니다${modes.error ? ` (${modes.error})` : ""}. 공급자 이름이 맞는지, Paseo 앱에서 그 공급자가 켜져 있는지 확인하세요.`,
-        );
-      }
-      const mode = chooseMode(modeList, input.mode);
       if (!mode.ok) throw new EngineError("invalid_input", mode.reason);
 
       const model = input.model ?? (models ? pickDefaultModel(models.models ?? []) : null);
@@ -70,14 +66,16 @@ export class PaseoEngine implements Engine {
         );
       }
 
+      const parts = applySystemPrompt(input.provider, input.prompt, input.systemPrompt);
       const agent = await api.agents.create({
         config: {
           provider: `${input.provider}/${model}`,
-          modeId: mode.modeId,
+          modeId: mode.mode,
           ...(input.thinking !== undefined ? { thinkingOptionId: input.thinking } : {}),
+          ...(parts.systemPrompt !== undefined ? { systemPrompt: parts.systemPrompt } : {}),
         },
         cwd: input.cwd,
-        prompt: input.prompt,
+        prompt: parts.prompt,
         ...(input.title !== undefined ? { title: input.title } : {}),
         labels: { [OWNER_LABEL_KEY]: OWNER_LABEL_VALUE },
       });
@@ -85,22 +83,35 @@ export class PaseoEngine implements Engine {
     });
   }
 
+  async checkMode(provider: string, mode?: string): Promise<ModeCheck> {
+    const api = await this.connect();
+    return this.call(() => this.resolveMode(api, provider, mode));
+  }
+
   async steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }> {
-    await this.snapshot(jobId);
+    const agent = await this.snapshot(jobId);
     const client = this.client;
     if (!client) throw unavailable(this.url);
     return this.call(async () => {
       const receipt = await client.sendAgentMessage(jobId, text, { activeTurnBehavior: "steer" });
+      // 중단한 일에 지시를 보내면 새 턴이 돈다. 중단 표시를 남겨 두면 그 턴이 끝나도 cancelled로 읽힌다.
+      if (this.cancelled.delete(jobId) || hasCancelledLabel(agent)) {
+        await client.updateAgent(jobId, { labels: withCancelledLabel(agent.labels, false) });
+      }
       return { delivery: receipt.deliveryStatus === "queued" ? "queued" : "applied" };
     });
   }
 
   async cancel(jobId: string): Promise<void> {
-    await this.snapshot(jobId);
+    const agent = await this.snapshot(jobId);
     const client = this.client;
     if (!client) throw unavailable(this.url);
     await this.call(() => client.cancelAgent(jobId));
     this.cancelled.add(jobId);
+    // 중단 자체는 이미 됐으므로 라벨 쓰기 실패로 cancel을 실패시키지 않는다. 이 프로세스 안에서는 위의 Set이 대신한다.
+    await client
+      .updateAgent(jobId, { labels: withCancelledLabel(agent.labels, true) })
+      .catch(() => undefined);
   }
 
   async status(jobId: string): Promise<JobStatus> {
@@ -141,6 +152,23 @@ export class PaseoEngine implements Engine {
     this.client = null;
     this.api = null;
     if (client) await client.close().catch(() => undefined);
+  }
+
+  private async resolveMode(
+    api: PaseoApi,
+    provider: string,
+    requested: string | undefined,
+  ): Promise<ModeCheck> {
+    const modes = await api.providers.listModes(provider);
+    const modeList = modes.modes ?? [];
+    if (modes.error || modeList.length === 0) {
+      return {
+        ok: false,
+        reason: `공급자 "${provider}"의 권한 모드를 읽지 못했습니다${modes.error ? ` (${modes.error})` : ""}. 공급자 이름이 맞는지, Paseo 앱에서 그 공급자가 켜져 있는지 확인하세요.`,
+      };
+    }
+    const choice = chooseMode(modeList, requested);
+    return choice.ok ? { ok: true, mode: choice.modeId } : choice;
   }
 
   private async snapshot(jobId: string): Promise<PaseoAgent> {

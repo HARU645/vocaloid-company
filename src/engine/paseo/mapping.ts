@@ -4,6 +4,11 @@ import type { EngineCapabilities, JobState } from "../types.js";
 /** Paseo가 우리 일꾼에 붙이는 라벨. 이 라벨이 없는 에이전트는 다루지 않는다. */
 export const OWNER_LABEL_KEY = "vocaloid-company";
 export const OWNER_LABEL_VALUE = "job";
+/** 중단한 일에 붙이는 라벨. 데몬에 남아서 서버를 다시 시작해도 읽힌다 (2026-12-14 실측). */
+export const CANCELLED_LABEL_KEY = "vocaloid-company-cancelled";
+
+// config.systemPrompt가 일꾼에게 닿는 것을 확인한 공급자 (2026-12-14 실측). 나머지는 prompt 앞에 붙인다.
+const SYSTEM_PROMPT_PROVIDERS: ReadonlySet<string> = new Set(["codex", "claude", "antigravity"]);
 
 export interface PaseoModeInfo {
   id: string;
@@ -23,9 +28,22 @@ export function isOwnedAgent(snapshot: PaseoSnapshotLike): boolean {
   return snapshot.labels?.[OWNER_LABEL_KEY] === OWNER_LABEL_VALUE;
 }
 
-// Paseo는 중단된 에이전트도 idle로 보고한다(2026-12-14 실측). 그래서 중단 여부는 어댑터가 따로 기억한다.
-export function toJobState(snapshot: PaseoSnapshotLike, cancelled: boolean): JobState {
-  if (cancelled) return "cancelled";
+export function hasCancelledLabel(snapshot: PaseoSnapshotLike): boolean {
+  return snapshot.labels?.[CANCELLED_LABEL_KEY] === "true";
+}
+
+/** 중단 라벨을 켜거나 끈 라벨 전체. 데몬이 라벨을 합치든 바꾸든 소유 라벨이 남도록 기존 라벨을 함께 보낸다. */
+export function withCancelledLabel(
+  labels: Record<string, string> | undefined,
+  cancelled: boolean,
+): Record<string, string> {
+  return { ...labels, [CANCELLED_LABEL_KEY]: cancelled ? "true" : "false" };
+}
+
+// Paseo는 중단된 에이전트도 idle로 보고한다(2026-12-14 실측). 그래서 중단 여부는 라벨로 남기고 여기서 읽는다.
+// cancelledInProcess는 라벨 쓰기가 실패했을 때를 대비해 어댑터가 메모리에 기억한 값이다.
+export function toJobState(snapshot: PaseoSnapshotLike, cancelledInProcess = false): JobState {
+  if (cancelledInProcess || hasCancelledLabel(snapshot)) return "cancelled";
   switch (snapshot.status) {
     case "initializing":
     case "running":
@@ -43,6 +61,23 @@ export function toCapabilities(flags: PaseoSnapshotLike["capabilities"]): Engine
     liveSteer: flags?.supportsActiveTurnSteering === true,
     cancel: true,
   };
+}
+
+export interface PromptParts {
+  prompt: string;
+  systemPrompt?: string;
+}
+
+/** 역할 지시문을 시스템 프롬프트로 넘길지, prompt 앞에 붙일지 공급자에 따라 정한다. */
+export function applySystemPrompt(
+  provider: string,
+  prompt: string,
+  systemPrompt: string | undefined,
+): PromptParts {
+  const role = systemPrompt?.trim();
+  if (!role) return { prompt };
+  if (SYSTEM_PROMPT_PROVIDERS.has(provider)) return { prompt, systemPrompt: role };
+  return { prompt: `[역할 지시문 시작]\n${role}\n[역할 지시문 끝]\n\n${prompt}` };
 }
 
 export function isDangerousMode(mode: PaseoModeInfo): boolean {

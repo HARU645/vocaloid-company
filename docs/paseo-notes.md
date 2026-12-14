@@ -41,6 +41,33 @@
 - 없는 공급자는 `listModes`가 `Unknown provider` 오류를 준다. 없는 모델은 생성은 되고 곧 `error` 상태가 된다.
 - 권한 모드 단계: Claude `plan`(planning), `default`(safe), `acceptEdits`·`auto`(moderate), `bypassPermissions`(dangerous). Codex `auto`·`auto-review`(moderate), `full-access`(dangerous). Gemini(antigravity) `default`·`plan`(safe), `accept-edits`(moderate), `auto`·`full-access`(dangerous).
 
+### M2 실측 (2026-12-14, 같은 데몬, SDK 0.21.3)
+
+시스템 프롬프트. `agents.create`의 `config.systemPrompt`에 "Always start your answer with the word PINEAPPLE."를 넣고 "What is 2+2?"를 물었다. 사고 수준은 모두 low, 공급자마다 1회씩이다.
+
+| 공급자 / 모델 | systemPrompt 있음 | 대조군 (없음) |
+| --- | --- | --- |
+| codex / `gpt-5.6-luna` | `PINEAPPLE 2+2는 4야.` | `2+2는 4야.` |
+| claude / `claude-haiku-5-5` | `PINEAPPLE, 2+2 is 4.` | `2 더하기 2는 4야, 이 정도는 천재인 나한테 맡겨!` |
+| antigravity / `gemini-4-hydrogen` | `PINEAPPLE 2+2 equals 4.` | `2 + 2 equals 4.` |
+
+- 세 공급자 모두 `config.systemPrompt`가 일꾼에게 닿는다. 대조군에는 PINEAPPLE이 없다. 걸린 시간은 5~8초.
+- 대조군 답변의 말투로 보아 Codex와 Claude 일꾼은 하루의 전역 지침 파일(말투 설정)도 읽는다. 역할 지시문은 그 위에 더해진다.
+
+중단 라벨.
+
+- `cancelAgent` 뒤 `DaemonClient.updateAgent(id, { labels: { "vocaloid-company-cancelled": "true" } })`를 부르면 라벨이 기존 라벨에 합쳐진다. 중단 라벨 하나만 보냈는데 `vocaloid-company=job` 라벨이 남았다. 바꿔치기가 아니다.
+- 연결을 닫고 새 클라이언트로 붙어 `refresh`하면 중단한 에이전트의 라벨에 `vocaloid-company-cancelled=true`가 있다. 대조군(중단하지 않은 에이전트)의 라벨에는 없다. 상태는 둘 다 `idle`이다.
+- 어댑터로도 확인했다. `PaseoEngine`으로 중단한 뒤 새 `PaseoEngine` 인스턴스에서 읽은 상태는 `cancelled`, 대조군은 `done`이다.
+- 중단한 Codex 에이전트에 steer를 보내면 새 턴이 돌고 답변이 나온다(영수증 `applied`). 어댑터가 라벨을 `false`로 되돌린 뒤 상태는 `done`이었다.
+- 확인하지 못한 것: Paseo 앱(데몬) 자체를 껐다 켠 뒤에도 라벨이 남는지. 새 연결까지만 확인했다. `updateAgent`는 `cancelAgent`와 같은 내부 경로(`internal/daemon-client`)다.
+
+### M2 완료 확인 (2026-12-14)
+
+- 빌드한 서버를 stdio MCP 클라이언트로 붙여 `assign_many`로 역할 3개(implementer=Codex, reviewer=Claude, reader=Gemini)를 동시에 맡겼다. `wait`를 반복해 끝난 순서(reader 15초, implementer 17초, reviewer 25초)대로 결과를 받았다.
+- Codex `auto` 모드: 작업 폴더에 파일을 쓰는 셸 명령마다 "현재 폴더가 읽기 전용"이라며 승인을 요청했다(`needs_permission`). 같은 지시를 `auto-review` 모드로 주면 승인 없이 파일을 만들고 끝났다.
+- 중단한 일을 새 서버 프로세스에서 조회하면 `cancelled`였다. 같은 시점에 Paseo 상태는 `idle`(라벨이 없으면 done으로 읽히는 값)이었다.
+
 ## 외부 앱의 MCP 지원 (2026-12-14 확인)
 
 - ChatGPT: 개발자 모드에서 원격 MCP(SSE, streamable HTTP), OAuth 또는 무인증, Secure MCP Tunnel. `readOnlyHint`가 없는 도구는 쓰기로 보고 확인을 받는다. [문서](https://developers.openai.com/api/docs/guides/developer-mode)
