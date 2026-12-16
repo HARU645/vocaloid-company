@@ -125,13 +125,13 @@ describe("workspace configuration", () => {
     expect(await driver.checkWorkspace(cwd)).toContain("hooks.json");
   });
 
-  it("removes only newly created directories still empty at release", async () => {
+  it("removes empty directories and keeps directories with content at release", async () => {
     await mkdir(join(cwd, ".agents"));
     const release = await holdConfigDirs(cwd);
     for (const name of names) expect((await stat(join(cwd, name))).isDirectory()).toBe(true);
     await writeFile(join(cwd, "_agent", "keep.md"), "유지");
     await release();
-    expect((await readdir(cwd)).sort()).toEqual([".agents", "_agent"]);
+    expect((await readdir(cwd)).sort()).toEqual(["_agent"]);
     expect(await readFile(join(cwd, "_agent", "keep.md"), "utf8")).toBe("유지");
   });
 
