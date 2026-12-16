@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 실제 동작을 확인했다. M5(ChatGPT 연결)는 구현했고 ChatGPT 앱에서의 확인이 남았다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 실제 동작을 확인했다. M5(ChatGPT 연결, 웹·폰 연결)는 구현했고 실제 앱에서의 확인이 남았다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -37,40 +37,66 @@ codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/cla
 
 앱의 **Settings → MCP servers → Add server → STDIO**에서 같은 명령을 넣어도 된다. 입력창에 `/mcp`를 치면 연결된 서버가 보인다. 도구 호출 제한은 기본 60초이고 `wait`·`gather`는 최대 45초라 그대로 쓴다.
 
-폰에서는 ChatGPT 앱의 **Codex**(또는 **Remote**) 화면에서 이 PC를 골라 쓴다. PC 앱의 **Settings → Connections → Control this Mac or PC**에서 QR 코드로 한 번 짝지으면, 폰의 대화가 PC에 등록된 MCP 서버를 그대로 쓴다(OpenAI 문서 기준, 이 서버로는 확인 전). PC가 켜져 있어야 한다.
+## 웹과 폰에서 쓰기 (Cloudflare Access + Tunnel)
 
-## ChatGPT 웹에 붙이기 (선택, OpenAI Secure MCP Tunnel)
+ChatGPT와 Claude의 채팅에서(웹, 폰 포함) 쓰는 경로다. 두 앱이 같은 주소로 접속한다. 순서는 앱 → Cloudflare Access 로그인 → Cloudflare Tunnel → `127.0.0.1`의 HTTP 서버다. 서버는 요청마다 Access의 서명과 로그인한 이메일을 다시 확인한다. PC와 Paseo 앱이 켜져 있어야 한다.
 
-ChatGPT 웹은 로컬 설정을 읽지 않는다. 웹에서도 쓰려면 터널을 쓴다.
+Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 순서를 지키면 로그인 없는 주소가 열리는 구간이 없다. 아래 예시는 `vc.tnmy.uk`를 쓴다.
 
-`tunnel-client`가 PC에서 OpenAI로 나가는 연결을 열고 이 서버를 실행한다. 공개 주소나 포트 개방은 필요 없다. ChatGPT에서 쓰는 동안 PC, Paseo 앱, 터널이 모두 켜져 있어야 한다.
+1. Cloudflare **Zero Trust → Access controls → Applications**에서 Self-hosted 애플리케이션을 만든다. 주소는 `vc.tnmy.uk`, 정책은 본인 이메일만 Allow.
+2. **Advanced settings**에서 **Managed OAuth**를 켜고 **Allowed redirect URIs**에 세 주소를 넣는다.
+   - `https://claude.ai/api/mcp/auth_callback`
+   - `https://chatgpt.com/connector/oauth/*`
+   - `https://chatgpt.com/connector_platform_oauth_redirect`
+3. `%USERPROFILE%\.vocaloid-company\http.json`을 만든다. 값이 하나라도 없거나 틀리면 서버가 뜨지 않는다. `port`를 생략하면 8734다.
 
-처음 한 번:
+   ```json
+   {
+     "public_hostname": "vc.tnmy.uk",
+     "access_team_domain": "<팀 이름>.cloudflareaccess.com",
+     "access_audience": "<애플리케이션의 AUD 태그>",
+     "allowed_email": "<로그인하는 이메일>"
+   }
+   ```
 
-1. [Platform 터널 설정](https://platform.openai.com/settings/organization/tunnels)에서 터널을 만들고 ChatGPT에서 쓰는 작업 공간을 연결한다. `tunnel_`로 시작하는 ID를 복사한다. 다른 사람이 있는 작업 공간에는 연결하지 않는다. 연결된 사람은 이 PC에 일을 맡길 수 있다.
-2. `tunnel-client.exe`가 없으면 [공식 배포](https://github.com/openai/tunnel-client/releases/latest)에서 받는다.
-3. 빌드하고 터널 ID를 저장한다.
+4. 전용 터널과 DNS 레코드를 만든다.
+
+   ```powershell
+   cloudflared tunnel create vocaloid-company
+   ```
+   ```powershell
+   cloudflared tunnel route dns vocaloid-company vc.tnmy.uk
+   ```
+
+5. `%USERPROFILE%\.vocaloid-company\cloudflared.yml`을 만든다.
+
+   ```yaml
+   tunnel: <터널 ID>
+   credentials-file: C:\Users\<사용자>\.cloudflared\<터널 ID>.json
+   ingress:
+     - hostname: vc.tnmy.uk
+       service: http://127.0.0.1:8734
+     - service: http_status:404
+   ```
+
+6. 서버와 터널을 등록하고 시작한다. 로그온할 때마다 저절로 켜진다. 서버를 새로 빌드했으면 같은 명령을 다시 실행한다.
 
    ```powershell
    npm run build
-   .\scripts\chatgpt-tunnel.ps1 -Setup -TunnelId <터널 ID> -ClientPath <tunnel-client.exe 경로>
+   .\scripts\install-web-tasks.ps1 -Tunnel
    ```
 
-4. 터널용 API 키(권한: Tunnels Read + Use)를 Windows 자격 증명 관리자에 저장한다. 이미 저장한 터널 키를 같이 쓰려면 이 단계 대신 3번에 `-KeyName <자격 증명 이름>`을 붙인다.
+7. 로그인하지 않은 요청이 401인지 확인한다. 401이 아니면 앱에 등록하지 않고 `.\scripts\install-web-tasks.ps1 -Remove`로 끈다.
 
    ```powershell
-   .\scripts\chatgpt-tunnel.ps1 -SaveKey
+   curl.exe -i -X POST https://vc.tnmy.uk/mcp
    ```
 
-5. 터널을 켠다. 쓰는 동안 창을 닫지 않는다.
+8. 앱에 등록한다. 주소는 `https://vc.tnmy.uk/mcp`, 인증은 OAuth다.
+   - ChatGPT: 웹의 [Plugins](https://chatgpt.com/plugins)에서 더하기 버튼 → **Add custom MCP server**. 새 대화에서 `@`로 고른다.
+   - Claude: [커넥터 화면](https://claude.ai/customize/connectors)에서 사용자 지정 커넥터로 추가한다.
 
-   ```powershell
-   .\scripts\chatgpt-tunnel.ps1
-   ```
-
-6. [ChatGPT Plugins](https://chatgpt.com/plugins)에서 더하기 버튼 → **Add custom MCP server** → Connection은 **Tunnel**, 인증은 **No authentication**으로 만들고 설치한다. 새 대화에서 `@`로 고른다.
-
-그다음부터는 5번만 한다. `-Status`는 OpenAI에 실제로 연결됐는지 알려 주고, `-Stop`은 터널을 끈다. 서버를 다시 빌드하면 터널을 껐다 켜고, 도구 설명이 바뀌었으면 ChatGPT Plugins에서 **Refresh**를 누른다.
+서버 로그는 `%USERPROFILE%\.vocaloid-company\logs\http.log`에 있다. 인증이 거부된 이유도 여기에 남는다.
 
 맡기기, 지시 덧붙이기, 중단은 ChatGPT가 확인을 받는다. 확인 창의 "이 대화에서 기억"을 켜면 그 대화에서는 묻지 않고 PC에 일을 맡긴다.
 

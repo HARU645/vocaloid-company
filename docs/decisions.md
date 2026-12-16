@@ -4,15 +4,17 @@
 
 ## 2026-12-16 (M5)
 
-- **기본 연결은 ChatGPT 데스크톱 앱의 로컬 stdio 등록이다. 터널은 웹용 선택 경로로 남긴다.** Chat과 Work가 합쳐진 뒤 로컬 MCP가 바로 된다고 하루가 알려 줬다. 공식 문서도 데스크톱 앱이 `~/.codex/config.toml`의 stdio 서버를 쓴다고 적고, 웹은 이 설정을 읽지 않는다고 적는다. 로컬 등록은 터널 ID, 키, 상주 프로그램이 필요 없다. 이 서버로는 앱에서 아직 확인하지 않았다. openai/codex#38162에는 설정 화면에는 보이지만 대화에는 도구가 나오지 않는다는 제보가 열려 있다(2026-12-13까지 재현 글). 아래 터널 항목은 웹 경로에만 해당한다.
-- **ChatGPT는 OpenAI Secure MCP Tunnel로 붙인다. 원격 HTTPS 서버와 OAuth는 만들지 않는다.** `tunnel-client`가 PC에서 OpenAI로 나가는 연결을 열고 기존 stdio 서버(`dist/main.js`)를 그대로 실행한다. 공개 주소와 인증 코드가 생기지 않는다. 하루의 Houdini·Maya MCP가 이미 이 방식으로 ChatGPT에 붙어 있다. codex-relay는 로컬 Codex 설정으로 붙는 stdio 서버라 ChatGPT 웹 연결에 재사용할 부분이 없다. 마일스톤 문서의 streamable HTTP 항목은 이 결정으로 대체한다.
-- **터널에는 앱 인증을 두지 않는다("No authentication").** 터널은 하루의 OpenAI 조직·작업 공간에 연결된 사람만 쓸 수 있다. 터널을 다른 작업 공간에 연결하면 그 사람들도 PC에 일을 맡길 수 있으므로 연결하지 않는다.
-- **쓰기 도구의 확인은 ChatGPT에 맡긴다.** ChatGPT는 `readOnlyHint`가 없는 도구를 쓰기로 보고 확인을 받는다. 읽기 도구(`roles`, `wait`, `gather`, `status`, `result`)에는 이미 `readOnlyHint`가 있어 도구 정의는 바꾸지 않았다.
+- **연결 경로는 둘이다.** PC의 ChatGPT 데스크톱 앱과 Claude Code는 stdio 서버를 직접 실행한다. ChatGPT와 Claude의 채팅(웹, 폰)은 Cloudflare Access와 Cloudflare Tunnel을 거쳐 HTTP 서버에 붙는다. 하루가 온습도계 MCP(resonance-environment)에서 이미 쓰는 방식이고, 폰의 일반 채팅에서 바로 쓰고 싶다는 요청에 맞는다.
+- **OpenAI Secure MCP Tunnel은 쓰지 않는다.** 먼저 구현하고 검증까지 했지만 ChatGPT에서만 된다. Cloudflare 방식은 같은 주소를 Claude 앱에서도 쓴다. 연결 스크립트는 지웠고 이 브랜치의 커밋 기록에 있다. 그때 알게 된 것: tunnel-client 0.0.18의 `ready`는 키가 가짜여도 true다.
+- **OAuth는 직접 만들지 않고 Cloudflare Access의 Managed OAuth에 맡긴다.** 서버는 `cf-access-jwt-assertion` 헤더의 JWT를 다시 검증한다(RS256, 발급자, 애플리케이션 태그, 만료).
+- **서버가 로그인한 이메일도 확인한다.** 온습도계 서버에는 없는 검사다. 이 서버는 PC에서 코딩 에이전트를 돌리므로, Access 정책을 잘못 넓혀도 다른 사람이 일을 맡길 수 없어야 한다.
+- **인증은 경로 확인을 포함한 다른 처리보다 먼저 한다. 설정이 하나라도 없거나 틀리면 서버가 뜨지 않는다.** 인증이 빠진 채 열리는 경로를 만들지 않는다. HTTP 서버는 `127.0.0.1`에서만 받는다.
+- **HTTP 서버는 상태를 저장하지 않는다.** 작업 상태는 Paseo에 있어 요청마다 서버를 새로 만들어도 같은 작업 ID로 이어진다.
+- **주소, 이메일, 터널 설정은 `%USERPROFILE%\.vocaloid-company\`에 둔다.** 저장소에 넣지 않는다.
+- **쓰기 도구의 확인은 앱에 맡긴다.** ChatGPT는 `readOnlyHint`가 없는 도구를 쓰기로 보고 확인을 받는다(OpenAI 문서). 읽기 도구 5개에만 이 표시가 있고 테스트로 고정했다.
 - **서버 안내문(`instructions`)을 추가했다.** 언제 쓰는지, 도구 순서, 일꾼이 대화를 보지 못한다는 점을 담는다. OpenAI 문서가 앞 512자만으로 뜻이 통하게 쓰라고 한다.
-- **`wait`·`gather`의 상한 45초는 그대로 둔다.** 터널의 요청 제한은 대기열 시간을 포함해 120초다(OpenAI 문서). ChatGPT 앱 자체의 제한은 실측하지 않았다.
-- **연결 확인은 `ready`가 아니라 마지막 폴링 성공 시각으로 한다.** tunnel-client 0.0.18은 가짜 키와 가짜 터널 ID로도 `ready`, `healthy`를 true로 보고했다(실측). `/metrics`의 `commands_poll_last_successful_timestamp_seconds`는 가짜 터널에서 0으로 남고, 폴링에 응답하는 가짜 서버에서는 갱신됐다.
-- **키는 Windows 자격 증명 관리자에, 터널 ID는 `%USERPROFILE%\.vocaloid-company\tunnel\`에 둔다.** 저장소에는 둘 다 넣지 않는다.
-- **검증은 GPT(gpt-6.3-astra, 1216-01)가 맡았다.** 테스트 4개(`test/m5-server.test.ts`)를 썼고, 구현에 넣은 결함 4가지를 모두 잡았다. 가짜 tunnel-client로 스크립트를 PowerShell 5.1과 7에서 돌려 찾은 문제 3개를 고쳤다. 자동 종료가 실패해도 껐다고 안내한 것, 이미 켜졌지만 연결이 끊긴 터널을 성공으로 처리한 것, 호출한 셸의 `CONTROL_PLANE_API_KEY`를 지운 것이다.
+- **`wait`·`gather`의 상한 45초는 그대로 둔다.** Codex 설정의 도구 제한 기본값은 60초다(OpenAI 문서). 웹 채팅의 제한은 실측하지 않았다.
+- **검증은 GPT(gpt-6.3-astra, 1216-01, 1216-02)가 맡았다.** 인증 테스트 40개(`test/m5-http.test.ts`)와 도구 표시·안내문 테스트 4개(`test/m5-server.test.ts`)를 썼다. 구현에 넣은 결함 10가지(서버 4, 인증 6)를 모두 잡았다. 지적을 받아 하이픈으로 시작하거나 끝나는 호스트 이름을 설정에서 거절하게 했다. 실제 Cloudflare Access를 거친 동작은 아직 확인하지 않았다.
 
 ## 2026-12-15 (M4 개정)
 
