@@ -37,6 +37,8 @@ codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/cla
 
 앱의 **Settings → MCP servers → Add server → STDIO**에서 같은 명령을 넣어도 된다. 입력창에 `/mcp`를 치면 연결된 서버가 보인다. 도구 호출 제한은 기본 60초이고 `wait`·`gather`는 최대 45초라 그대로 쓴다.
 
+폰에서는 ChatGPT 앱의 **Codex**(또는 **Remote**) 화면에서 이 PC를 골라 쓴다. PC 앱의 **Settings → Connections → Control this Mac or PC**에서 QR 코드로 한 번 짝지으면, 폰의 대화가 PC에 등록된 MCP 서버를 그대로 쓴다(OpenAI 문서 기준, 이 서버로는 확인 전). PC가 켜져 있어야 한다.
+
 ## ChatGPT 웹에 붙이기 (선택, OpenAI Secure MCP Tunnel)
 
 ChatGPT 웹은 로컬 설정을 읽지 않는다. 웹에서도 쓰려면 터널을 쓴다.
