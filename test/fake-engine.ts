@@ -2,6 +2,7 @@ import {
   type CancelOutcome,
   type Engine,
   EngineError,
+  type Grants,
   type JobResult,
   type JobState,
   type JobStatus,
@@ -22,6 +23,7 @@ interface FakeJob {
 /** 테스트용 엔진. finish(), fail(), setState()로 일의 상태를 바꾼다. */
 export class FakeEngine implements Engine {
   readonly jobs = new Map<string, FakeJob>();
+  readonly grantCalls: { jobId: string; grants: Grants; text: string }[] = [];
   readonly providers = new Set(["codex", "claude", "antigravity"]);
   // 실제 어댑터의 chooseMode처럼, 역할에서 왔든 입력에서 왔든 위험 단계 모드는 start에서 거절한다.
   readonly dangerousModes = new Set(["full-access", "bypassPermissions"]);
@@ -98,6 +100,11 @@ export class FakeEngine implements Engine {
     return { delivery: this.steerDelivery };
   }
 
+  async grant(jobId: string, grants: Grants, text: string): Promise<Grants> {
+    this.grantCalls.push({ jobId, grants, text });
+    return grants;
+  }
+
   async cancel(jobId: string): Promise<CancelOutcome> {
     this.get(jobId).state = "cancelled";
     return { state: "cancelled", droppedInstructions: null };
@@ -121,6 +128,7 @@ export class FakeEngine implements Engine {
       progress: null,
       refusals: null,
       grants: null,
+      edited: null,
     };
   }
 

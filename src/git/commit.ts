@@ -23,7 +23,7 @@ export async function commitFiles(
   if (blocked.length > 0) {
     throw new ToolError(
       "invalid_input",
-      `이 도구로 커밋할 수 없는 항목입니다(충돌, 서브모듈, 안에 든 다른 저장소): ${blocked.map((f) => f.path).join(", ")}. files에서 빼세요.`,
+      `이 도구로 커밋할 수 없는 항목입니다(충돌, 서브모듈, 안에 든 다른 저장소, 링크 폴더): ${blocked.map((f) => f.path).join(", ")}. files에서 빼세요.`,
     );
   }
   const tracked = new Set((await repo.must(["ls-files", "-z"])).split("\0"));

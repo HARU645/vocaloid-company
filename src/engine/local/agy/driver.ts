@@ -218,7 +218,7 @@ async function isFile(path: string): Promise<boolean> {
 }
 
 /** 쓸 수 있는 폴더 안에서도 고치면 안 되는 곳. 고칠 수 있으면 나중에 샌드박스 밖에서 실행된다. */
-async function protectedPaths(cwd: string, grants: Grants): Promise<string[]> {
+export async function protectedPaths(cwd: string, grants: Grants): Promise<string[]> {
   const roots = [cwd, ...grants.folders.filter((f) => f.access === "write").map((f) => f.path)];
   const own = (await ownCode()).filter((path) => roots.some((root) => isInside(root, path)));
   const gitDirs = (await Promise.all(roots.map((root) => findGitDirs(root)))).flat();

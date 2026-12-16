@@ -13,6 +13,8 @@ export type ChangeKind =
   | "conflicted"
   /** 하위 폴더에 있는 다른 저장소. 이 저장소에 담을 수 없다 */
   | "nested_repository"
+  /** 다른 곳을 가리키는 폴더(정션). git은 Windows에서 그 안의 파일까지 이 저장소의 것으로 본다 */
+  | "linked_folder"
   | "submodule";
 
 export interface ChangedFile {
@@ -36,18 +38,18 @@ const KINDS: Record<string, ChangeKind> = {
   A: "added",
   D: "deleted",
   T: "type_changed",
-  U: "conflicted",
 };
 
 export function isCommittable(file: ChangedFile): boolean {
-  return !["conflicted", "nested_repository", "submodule"].includes(file.kind);
+  return !["conflicted", "nested_repository", "linked_folder", "submodule"].includes(file.kind);
 }
 
 export async function listChangedFiles(repo: Repository): Promise<ChangedFile[]> {
   const base = repo.head ?? EMPTY_TREE;
-  const [raw, numstat, others] = await Promise.all([
+  const [raw, numstat, unmerged, others] = await Promise.all([
     repo.must(["diff", "--raw", "-z", ...PLAIN_DIFF, base, "--", repo.scope]),
     repo.must(["diff", "--numstat", "-z", ...PLAIN_DIFF, base, "--", repo.scope]),
+    repo.must(["ls-files", "--unmerged", "-z", "--", repo.scope]),
     repo.must(["ls-files", "--others", "--exclude-standard", "-z", "--", repo.scope]),
   ]);
   const files = new Map<string, ChangedFile>();
@@ -56,29 +58,60 @@ export async function listChangedFiles(repo: Repository): Promise<ChangedFile[]>
     const [added, deleted, ...path] = line.split("\t");
     if (path.length > 0) counts.set(path.join("\t"), [toCount(added), toCount(deleted)]);
   }
+  const conflicted = new Set(unmerged.split("\0").map((line) => line.split("\t")[1]));
   const fields = raw.split("\0");
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const path = fields[i + 1] ?? "";
     const [oldMode = "", newMode = "", , , status = ""] = (fields[i] ?? "").slice(1).split(" ");
     const submodule = oldMode === "160000" || newMode === "160000";
-    const kind = submodule ? "submodule" : (KINDS[status[0] ?? ""] ?? "modified");
+    const kind = conflicted.has(path)
+      ? "conflicted"
+      : submodule
+        ? "submodule"
+        : (KINDS[status[0] ?? ""] ?? "modified");
     const [additions, deletions] = counts.get(path) ?? [null, null];
-    // 충돌한 파일은 U와 M으로 두 번 나온다.
-    if (files.get(path)?.kind === "conflicted") continue;
     files.set(path, { path, kind, untracked: false, additions, deletions });
   }
-  for (const path of others.split("\0")) {
-    if (path === "") continue;
+  const linkedFolder = createLinkFinder(repo.root);
+  for (const listed of others.split("\0")) {
+    if (listed === "") continue;
+    const link = await linkedFolder(listed);
+    const path = link ?? listed;
     const nested = path.endsWith("/");
     files.set(path, {
       path,
-      kind: nested ? "nested_repository" : files.has(path) ? "modified" : "added",
+      kind:
+        link !== null
+          ? "linked_folder"
+          : nested
+            ? "nested_repository"
+            : files.has(path)
+              ? "modified"
+              : "added",
       untracked: true,
       additions: null,
       deletions: null,
     });
   }
   return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+/** 경로 중간에 링크인 폴더가 있으면 그 폴더를 돌려준다. 따라 들어가면 저장소 밖의 내용을 보여 주게 된다. */
+function createLinkFinder(root: string): (path: string) => Promise<string | null> {
+  const known = new Map<string, boolean>();
+  return async (path) => {
+    const parts = path.split("/").slice(0, -1);
+    for (let i = 1; i <= parts.length; i++) {
+      const folder = parts.slice(0, i).join("/");
+      let isLink = known.get(folder);
+      if (isLink === undefined) {
+        isLink = (await lstat(join(root, folder)).catch(() => null))?.isSymbolicLink() ?? false;
+        known.set(folder, isLink);
+      }
+      if (isLink) return folder;
+    }
+    return null;
+  };
 }
 
 function toCount(value: string | undefined): number | null {

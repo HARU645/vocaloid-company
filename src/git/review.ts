@@ -50,7 +50,7 @@ export async function reviewChanges(repo: Repository, store: SnapshotStore): Pro
   for (const [index, file] of listed.entries()) {
     let diff: string | null = null;
     let diffOmitted: DiffOmitted | null = null;
-    if (isCommittable(file)) {
+    if (isCommittable(file) || file.kind === "linked_folder") {
       diffOmitted = "read_separately";
       if (index < MAX_INLINE_DIFFS && left > 0) {
         const result = await diffFile(repo, file);

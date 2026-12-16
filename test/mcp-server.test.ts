@@ -29,10 +29,13 @@ describe("MCP tools", () => {
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((t) => [t.name, t]));
     expect([...byName.keys()].sort()).toEqual([
+      "approve",
       "assign",
       "assign_many",
       "assign_same",
       "cancel",
+      "changes",
+      "commit",
       "gather",
       "result",
       "roles",

@@ -14,7 +14,8 @@
 | 드라이브 전체, 사용자 폴더 전체나 그 상위, 로그인 정보 폴더(`.ssh`, `.aws`, `.codex`, `.claude`, `.gemini`, `.vocaloid-company`, 브라우저 프로필 등)나 그것을 품은 폴더 | `confirmed_by_user: true`가 없으면 `confirmation_required`. 엔진에 아무것도 보내지 않는다 |
 | 작업이 아직 도는 중 | `invalid_input` |
 | Codex나 Claude 작업 | `invalid_input` |
-| 쓰기로 연 폴더가 이 서버의 설정 폴더(`VOCALOID_HOME`)나 실행 파일 폴더를 품거나 그 안에 있음 | 하루가 허락했어도 `invalid_input`. 읽기는 된다 |
+| 쓰기로 연 폴더가 이 서버의 설정 폴더(`VOCALOID_HOME`)를 품거나 그 안에 있음, 또는 실행 파일 폴더(`dist`, `node_modules`) 안에 있음 | 하루가 허락했어도 `invalid_input`. 읽기는 된다 |
+| 쓰기로 연 폴더가 실행 파일 폴더를 품음 (이 저장소 자체를 연 경우) | 열린다. 그 폴더에만 쓰기 금지 규칙을 건다. cwd가 이 저장소일 때와 같다 |
 
 - 엔진: `Engine.grant(jobId, grants, text): Promise<Grants>`. 폴더 경로는 실제 경로(realpath)로 바꿔 저장한다.
 - 합치기(`mergeGrants`): 폴더는 경로로, 도메인은 값으로 합친다. 쓰기로 연 폴더는 읽기로 다시 열어도 쓰기로 남는다. 읽기로 연 폴더를 쓰기로 열면 쓰기가 된다.
@@ -47,17 +48,17 @@
 | 필드 | 내용 |
 | --- | --- |
 | `path` | 저장소 최상위 기준, 구분자 `/` |
-| `kind` | `added`, `modified`, `deleted`, `type_changed`, `conflicted`, `nested_repository`, `submodule` |
+| `kind` | `added`, `modified`, `deleted`, `type_changed`, `conflicted`, `nested_repository`, `linked_folder`(정션), `submodule` |
 | `untracked` | git이 아직 모르는 파일 |
-| `committable` | 뒤의 세 종류는 `false` |
+| `committable` | 뒤의 네 종류는 `false` |
 | `additions`, `deletions` | 줄 수. 모르면 `null` |
-| `edited_by_worker` | `job_id`의 일꾼이 파일 도구로 고쳤으면 `true`, 기록이 없으면 `null` |
+| `edited_by_worker` | `job_id`의 일꾼이 파일 도구로 고쳤으면 `true`, 그 기록에 없는 파일은 `false`. `cwd`로 불렀거나 기록하지 않는 엔진(Paseo)이면 `null` |
 | `autorun` | 경로에 `.agents`, `.claude`, `.codex`, `.vscode`, `.husky`, `.github` 등이 있거나 이름이 `package.json`, `.mcp.json` |
 | `diff`, `diff_omitted` | diff 또는 뺀 이유(`binary`, `too_large`, `read_separately`) |
 
 - cwd가 하위 폴더면 그 안의 변경만 나온다. `path`는 그래도 최상위 기준이다.
 - 스테이징 여부와 관계없이 HEAD와 작업 폴더를 비교한다. `.gitignore`에 걸린 파일은 나오지 않는다. 커밋이 없는 저장소에서도 된다.
-- 링크는 따라가지 않고 가리키는 곳만 보인다.
+- 링크와 정션은 따라가지 않고 가리키는 곳만 보인다.
 - 응답 하나의 diff 합계는 30,000자까지다. 넘는 파일은 `read_separately`. 파일은 300개까지 보이고, 안 보인 파일은 커밋할 수 없다.
 - `snapshot`과 `file`을 함께 넣으면 그 파일만 `{ snapshot, path, diff, diff_omitted, next_offset }`으로 준다. 조각을 이으면 전체 diff가 된다. 한쪽만 넣으면 `invalid_input`. 처음 본 뒤 그 파일, HEAD, 브랜치가 바뀌었으면 `snapshot_changed`.
 - 인덱스와 작업 폴더를 바꾸지 않는다.
