@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 구현하고 실제 동작을 확인했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M5(ChatGPT 연결, 웹·폰 연결)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -25,6 +25,82 @@ Paseo 앱이 켜져 있어야 한다. 데몬 주소가 기본값(`ws://127.0.0.1
 npm run build
 claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-company/dist/main.js
 ```
+
+## ChatGPT 데스크톱 앱에 붙이기 (로컬 stdio)
+
+ChatGPT 데스크톱 앱은 `~/.codex/config.toml`에 등록된 로컬 MCP 서버를 직접 실행한다. 터널과 키는 필요 없다. 빌드한 뒤 한 번 등록하고 앱을 다시 시작한다.
+
+```powershell
+npm run build
+codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/claude_code_project/vocaloid-company/dist/main.js
+```
+
+앱의 **Settings → MCP servers → Add server → STDIO**에서 같은 명령을 넣어도 된다. 입력창에 `/mcp`를 치면 연결된 서버가 보인다. 도구 호출 제한은 기본 60초이고 `wait`·`gather`는 최대 45초라 그대로 쓴다.
+
+## 웹과 폰에서 쓰기 (Cloudflare Access + Tunnel)
+
+ChatGPT와 Claude의 채팅에서(웹, 폰 포함) 쓰는 경로다. 두 앱이 같은 주소로 접속한다. 순서는 앱 → Cloudflare Access 로그인 → Cloudflare Tunnel → `127.0.0.1`의 HTTP 서버다. 서버는 요청마다 Access의 서명과 로그인한 이메일을 다시 확인한다. PC와 Paseo 앱이 켜져 있어야 한다.
+
+Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 순서를 지키면 로그인 없는 주소가 열리는 구간이 없다. 아래 예시는 `vc.tnmy.uk`를 쓴다.
+
+1. Cloudflare **Zero Trust → Access controls → Applications**에서 Self-hosted 애플리케이션을 만든다. 주소는 `vc.tnmy.uk`, 정책은 본인 이메일만 Allow.
+2. **Advanced settings**에서 **Managed OAuth**를 켜고 **Allowed redirect URIs**에 세 주소를 넣는다.
+   - `https://claude.ai/api/mcp/auth_callback`
+   - `https://chatgpt.com/connector/oauth/*`
+   - `https://chatgpt.com/connector_platform_oauth_redirect`
+3. `%USERPROFILE%\.vocaloid-company\http.json`을 만든다. 값이 하나라도 없거나 틀리면 서버가 뜨지 않는다. `port`를 생략하면 8734다.
+
+   ```json
+   {
+     "public_hostname": "vc.tnmy.uk",
+     "access_team_domain": "<팀 이름>.cloudflareaccess.com",
+     "access_audience": "<애플리케이션의 AUD 태그>",
+     "allowed_email": "<로그인하는 이메일>"
+   }
+   ```
+
+4. 전용 터널과 DNS 레코드를 만든다.
+
+   ```powershell
+   cloudflared tunnel create vocaloid-company
+   ```
+   ```powershell
+   cloudflared tunnel route dns vocaloid-company vc.tnmy.uk
+   ```
+
+5. `%USERPROFILE%\.vocaloid-company\cloudflared.yml`을 만든다.
+
+   ```yaml
+   tunnel: <터널 ID>
+   credentials-file: C:\Users\<사용자>\.cloudflared\<터널 ID>.json
+   ingress:
+     - hostname: vc.tnmy.uk
+       service: http://127.0.0.1:8734
+     - service: http_status:404
+   ```
+
+6. 서버와 터널을 등록하고 시작한다. 로그온할 때마다 저절로 켜진다. 서버를 새로 빌드했으면 같은 명령을 다시 실행한다.
+
+   ```powershell
+   npm run build
+   .\scripts\install-web-tasks.ps1 -Tunnel
+   ```
+
+7. 로그인하지 않은 요청이 401인지 확인한다. 401이 아니면 앱에 등록하지 않고 `.\scripts\install-web-tasks.ps1 -Remove`로 끈다.
+
+   ```powershell
+   curl.exe -i -X POST https://vc.tnmy.uk/mcp
+   ```
+
+8. 앱에 등록한다. 주소는 `https://vc.tnmy.uk/mcp`, 인증은 OAuth다.
+   - ChatGPT: 웹의 [Plugins](https://chatgpt.com/plugins)에서 더하기 버튼 → **Add custom MCP server**. 새 대화에서 `@`로 고른다.
+   - Claude: [커넥터 화면](https://claude.ai/customize/connectors)에서 사용자 지정 커넥터로 추가한다.
+
+서버 로그는 `%USERPROFILE%\.vocaloid-company\logs\http.log`에 있다. 인증이 거부된 이유도 여기에 남는다.
+
+맡기기, 지시 덧붙이기, 중단은 ChatGPT가 확인을 받는다. 확인 창의 "이 대화에서 기억"을 켜면 그 대화에서는 묻지 않고 PC에 일을 맡긴다.
+
+## 도구
 
 도구는 열 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다.
 
