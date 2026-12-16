@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-Codex와 Claude는 [Paseo](https://github.com/getpaseo/paseo) 데몬으로, 린은 자체 엔진으로 돌린다. 현재 M6(자체 엔진 뼈대와 린)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+Codex와 Claude는 [Paseo](https://github.com/getpaseo/paseo) 데몬으로, 린은 자체 엔진으로 돌린다. 현재 M7(권한 열어 주기, 변경 보기, 커밋)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -98,11 +98,11 @@ Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 
 
 서버 로그는 `%USERPROFILE%\.vocaloid-company\logs\http.log`에 있다. 인증이 거부된 이유도 여기에 남는다.
 
-맡기기, 지시 덧붙이기, 중단은 ChatGPT가 확인을 받는다. 확인 창의 "이 대화에서 기억"을 켜면 그 대화에서는 묻지 않고 PC에 일을 맡긴다.
+맡기기, 지시 덧붙이기, 중단, 권한 열기, 커밋은 ChatGPT가 확인을 받는다. 확인 창의 "이 대화에서 기억"을 켜면 그 대화에서는 묻지 않고 PC에 일을 맡긴다.
 
 ## 도구
 
-도구는 열 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다.
+도구는 열세 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다. 린이 막히면 `approve`로 열어 주고 다시 `wait`, 일이 끝나면 `changes` → `commit`이다.
 
 | 도구 | 하는 일 |
 | --- | --- |
@@ -116,6 +116,23 @@ Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 
 | `result` | 끝난 일의 마지막 답변. 기다리지 않는다 |
 | `steer` | 진행 중인 일에 지시를 덧붙인다 |
 | `cancel` | 진행 중인 일을 중단하고 실제 상태를 돌려준다 |
+| `approve` | 끝난 린 작업에 폴더(읽기 또는 쓰기)나 도메인을 열어 주고 같은 대화로 잇는다 |
+| `changes` | 작업 폴더에서 마지막 커밋과 달라진 파일, diff, `snapshot`을 돌려준다 |
+| `commit` | `changes`로 본 파일 중 고른 것만 커밋하고, `push: true`면 지금 브랜치를 올린다 |
+
+### 권한 열어 주기
+
+- 열지 말지는 지휘자가 판단한다. 드라이브나 사용자 폴더 전체, 로그인 정보가 있는 폴더(`.ssh`, `.claude`, 브라우저 프로필 등)는 하루에게 물은 뒤 `confirmed_by_user: true`로 부른다.
+- 연 것은 그 작업에만 적용되고, 같은 작업을 이어 시키는 동안 유지된다. `status`의 `grants`에 나온다.
+- 쓰기로 연 폴더 안의 `.git`은 고칠 수 없다. 서버 설정 폴더는 쓰기로 열 수 없다.
+
+### 변경 보기와 커밋
+
+- 작업 ID나 폴더 경로로 부른다. Codex와 Claude가 일한 폴더에서도 된다.
+- `changes`를 본 뒤 고른 파일이나 커밋이 바뀌었으면 `commit`이 거절하고 다시 보게 한다. 미리 스테이징해 둔 다른 파일은 그대로 남는다.
+- 저장소의 git 훅(husky 등)은 돌지 않는다. 일꾼이 고친 스크립트가 샌드박스 밖에서 실행되지 않게 하기 위해서다. 검사는 커밋 전에 일꾼에게 시킨다.
+- push는 https와 ssh 원격에만, 지금 브랜치와 같은 이름으로 한다. 강제 push는 없다. Git LFS를 쓰는 저장소는 PC에서 push한다.
+- 저장소 자체 설정에 프로그램을 실행할 수 있는 항목(`filter.*`, `core.sshCommand`, `include.path` 등)이 있으면 `unsafe_repository`로 거절한다.
 
 ## 작업별 인터넷
 
@@ -210,8 +227,8 @@ npm run install:agy
 ```
 
 - 역할이나 `assign`의 `provider`에 `gemini`를 쓴다. 모델을 생략하면 `gemini-4-neon-high`이고, `thinking`(low, medium, high, xhigh)을 주면 그 수준으로 바꾼다.
-- 작업 폴더 안에서는 자유롭게 고치고 명령을 실행한다. 폴더 밖과 인터넷은 막힌다. 막힌 파일 요청은 결과의 `refusals`에, 셸에서 막힌 일은 답변에 나온다.
-- 웹 검색은 없다. 커밋하지 않는다. 커밋은 지휘자가 한다.
+- 작업 폴더 안에서는 자유롭게 고치고 명령을 실행한다. 폴더 밖과 인터넷은 막힌다. 막힌 파일 요청은 결과의 `refusals`에, 셸에서 막힌 일은 답변에 나온다. 필요하면 `approve`로 연다.
+- 웹 검색은 없다. 커밋하지 않는다. 커밋은 지휘자가 `commit`으로 한다.
 - 작업 폴더(git 저장소면 루트까지)의 `.agents`, `_agents`, `.agent`, `_agent`에 훅, MCP 설정, 플러그인이 있으면 시작하지 않는다. 샌드박스 밖에서 실행되기 때문이다. `skills`, `rules`, `workflows`, `.md`는 있어도 된다.
 - 작업 폴더를 `%TEMP%` 아래에 두지 않는다. 샌드박스가 `%TEMP%` 전체를 열어 둔다.
 - 작업 기록은 `%USERPROFILE%\.vocaloid-company\jobs\`에 남고, 끝난 지 30일이 지나면 지워진다. 문제를 볼 때는 작업 폴더의 `events.jsonl`을 본다.
