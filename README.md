@@ -218,7 +218,7 @@ npm run install:agy
 
 ## 역할
 
-역할은 Markdown 파일 하나다. 파일 이름이 역할 이름이고(영어 소문자, 숫자, 하이픈), 본문이 일꾼에게 주는 기본 지시문이다.
+역할은 Markdown 파일 하나다. 파일 이름이 역할 이름이고(영어 소문자, 숫자, 하이픈), 일꾼 이름이 아니라 맡는 일로 짓는다. 본문이 일꾼에게 주는 기본 지시문이다.
 
 ```markdown
 ---
@@ -241,7 +241,7 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 
 역할 파일에는 인터넷 칸이 없다. 인터넷은 작업마다 지휘자가 `network`로 정한다.
 
-역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 4개(implementer, reviewer, reader, rin)를 복사해 시작한다.
+역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 4개(implementer, implementer-gemini, reviewer, reader)를 복사해 시작한다.
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.vocaloid-company\roles"
