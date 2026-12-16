@@ -62,6 +62,7 @@ beforeEach(async () => {
     check: async () => ({ ok: true, version: "1.5.0" }),
     checkMode: () => ({ ok: true, mode: "sandbox" }),
     checkWorkspace: async () => null,
+    checkGrants: async () => null,
     runTurn: vi.fn<WorkerDriver["runTurn"]>().mockResolvedValue(success),
   };
   engine = server((id) => runners.push(run(id)));

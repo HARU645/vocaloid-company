@@ -2,19 +2,13 @@
 // agy는 아래 폴더의 훅, MCP 서버, 플러그인을 턴을 시작할 때 읽어 샌드박스 밖에서 실행한다(2026-12-16 실측).
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, rmdir, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 
 /** 이름 네 가지가 모두 같은 역할을 한다(실측). */
 export const CONFIG_DIRS = [".agents", "_agents", ".agent", "_agent"] as const;
 
 /** 글만 담는 항목. 나머지는 실행되거나 일꾼의 도구를 바꿀 수 있다고 본다. 모르는 이름도 막는 쪽에 둔다. */
 const TEXT_ONLY = new Set(["skills", "rules", "workflows"]);
-
-/** target이 root이거나 그 안에 있으면 true. */
-export function isInside(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !/^\.\.[\\/]/.test(rel));
-}
 
 /**
  * cwd부터 git 루트까지 실행될 수 있는 설정을 찾는다. 커밋된 파일도 믿지 않는다.
@@ -42,6 +36,26 @@ async function searchedDirs(cwd: string): Promise<string[]> {
     if (await stat(join(dir, ".git")).catch(() => null)) end = chain.length;
     if (dirname(dir) === dir) return chain.slice(0, end);
   }
+}
+
+const GIT_SEARCH_DEPTH = 3;
+
+/**
+ * 쓸 수 있는 폴더 안의 .git을 찾는다. agy는 cwd 바로 아래의 .git만 지켜 준다(2026-12-16 실측).
+ * 린이 .git의 설정이나 훅을 고치면 다음에 누가 git을 쓸 때 샌드박스 밖에서 실행된다.
+ */
+export async function findGitDirs(root: string, depth = GIT_SEARCH_DEPTH): Promise<string[]> {
+  const found: string[] = [];
+  // 읽지 못하는 폴더는 린도 쓰지 못한다.
+  const entries = await readdir(root, { withFileTypes: true }).catch((): Dirent[] => []);
+  for (const entry of entries) {
+    const path = join(root, entry.name);
+    if (entry.name.toLowerCase() === ".git") found.push(path);
+    else if (entry.isDirectory() && entry.name !== "node_modules" && depth > 1) {
+      found.push(...(await findGitDirs(path, depth - 1)));
+    }
+  }
+  return found;
 }
 
 async function list(dir: string): Promise<Dirent[]> {

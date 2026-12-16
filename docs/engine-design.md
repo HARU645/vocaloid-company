@@ -48,7 +48,7 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 | --- | --- | --- |
 | `job.json` | 서버, 한 번 | 공급자, 모델, 사고 수준, cwd, 지시문, 역할 지시문, 제목, CLI 버전 |
 | `state.json` | 실행기 | 상태, 대화 ID, 마지막 답변, 오류, 진행 상황, 거절 목록, 열린 권한, 처리 중인 턴과 그 턴이 가져간 지시 이름, 갱신 시각 |
-| `inbox\<시각>-<순번>-<UUID>-<종류>.json` | 서버 | 종류는 `prompt`(지시), `cancel`(중단). 권한 추가는 M7에서 더한다 |
+| `inbox\<시각>-<순번>-<UUID>-<종류>.json` | 서버 | 종류는 `prompt`(지시, 열어 줄 권한도 함께 담음), `cancel`(중단) |
 | `done\` | 실행기 | 처리가 끝난 `inbox` 파일 |
 | `events.jsonl` | 실행기 | CLI 출력 원문. 문제를 볼 때만 쓴다 |
 
@@ -131,7 +131,7 @@ interface WorkerDriver {
   "toolPermission": "proceed-in-sandbox",
   "permissions": {
     "allow": ["read_file(<연 폴더>)", "write_file(<쓰기로 연 폴더>)", "read_url(<연 도메인>)"],
-    "deny": ["write_file(<cwd>/.agents)", "write_file(<cwd>/_agents)", "write_file(<cwd>/.agent)", "write_file(<cwd>/_agent)"]
+    "deny": ["write_file(<쓸 수 있는 폴더 안의 .git>)", "write_file(<cwd>/.agents)", "write_file(<cwd>/_agents)", "write_file(<cwd>/.agent)", "write_file(<cwd>/_agent)"]
   }
 }
 ```
@@ -195,10 +195,10 @@ interface WorkerDriver {
 | `commit` | `files`에 적은 파일만 커밋한다. `push: true`면 지금 브랜치를 push한다. 강제 push는 없다 |
 
 - **승인 흐름.** 결과의 `refusals`를 지휘자가 보고 판단한다. 하루에게 물을 다섯 가지는 서버 안내문에 적는다. 셸 안에서 막힌 일은 구조화된 기록이 없으므로 린의 답변에서 읽는다.
-- **서버가 직접 거르는 것은 하나다.** 드라이브 전체, 사용자 폴더 전체, 자격 증명이 있는 폴더(`.ssh`, `.aws`, `.codex`, `.claude`, `.gemini`, `.vocaloid-company`, 브라우저 프로필)를 열 때는 `confirmed_by_user: true`가 있어야 한다. 나머지 판단은 지휘자에게 맡긴다.
+- **서버가 직접 거르는 것은 하나다.** 드라이브 전체, 사용자 폴더 전체, 자격 증명이 있는 폴더(`.ssh`, `.aws`, `.codex`, `.claude`, `.gemini`, `.vocaloid-company`, 브라우저 프로필)를 열 때는 `confirmed_by_user: true`가 있어야 한다. 나머지 판단은 지휘자에게 맡긴다. 단, 서버 설정 폴더와 실행 파일 폴더는 허락이 있어도 쓰기로 열지 않는다(M7).
 - **누가 바꿨는지 추측하지 않는다.** 같은 폴더에서 여러 일꾼이나 하루가 함께 고칠 수 있어 git 상태만으로는 알 수 없다. `changes`는 린의 파일 도구가 고친 파일에 표시만 달고, `commit`은 담을 파일을 반드시 적게 한다.
 - **본 것만 커밋한다.** `commit`은 `changes`가 준 `snapshot`을 받는다. 그 뒤 HEAD나 고른 파일이 바뀌었으면 거절하고 다시 보게 한다. 하루가 미리 스테이징해 둔 다른 파일은 건드리지 않는다(`git commit --only`).
-- **git을 부를 때 저장소가 정한 프로그램을 돌리지 않는다.** 린이 고친 스크립트가 샌드박스 밖에서 실행될 수 있다. 모든 호출에 `core.hooksPath`(빈 폴더)와 `core.fsmonitor=false`를 주고, diff에는 `--no-ext-diff --no-textconv`를 준다. Git LFS 같은 필터는 하루의 git 설정에 등록된 것만 돈다. 린은 cwd에 이미 있는 `.git`은 못 고친다. 다만 하위 폴더에 새 저장소를 만들 수 있으므로(M6 실측) cwd가 그런 저장소인 경우는 M7에서 다시 본다.
+- **git을 부를 때 저장소가 정한 프로그램을 돌리지 않는다.** 린이 고친 스크립트가 샌드박스 밖에서 실행될 수 있다. 모든 호출에 `core.hooksPath`(빈 폴더)와 `core.fsmonitor=false`를 주고, diff에는 `--no-ext-diff --no-textconv`를 준다. Git LFS 같은 필터는 하루의 git 설정에 등록된 것만 돈다. 린은 cwd에 이미 있는 `.git`은 못 고친다. 다만 하위 폴더에 새 저장소를 만들 수 있으므로(M6 실측) 저장소 자체 설정에 프로그램을 실행할 수 있는 항목이 있으면 거절한다(M7, `docs/m7-spec.md` 2절).
 - 검사는 커밋 전에 린이나 다른 일꾼이 돌린다.
 - `changes`는 나중에 자동으로 실행될 수 있는 파일(`.agents`, `.claude`, `.codex`, `.vscode`, `.husky`, `.github`, `package.json`)이 바뀌었으면 따로 알린다.
 - git 저장소가 아닌 폴더에서는 `changes`와 `commit`이 이유를 알리고 거절한다.
@@ -244,6 +244,8 @@ interface WorkerDriver {
 | 턴 도중에 생긴 훅 | 실행되지 않음 |
 | 밖을 가리키는 정션 | 파일 도구의 읽기·쓰기, 셸의 쓰기, 정션 만들기 모두 거부됨 |
 | 샌드박스 안 PowerShell | 작업 폴더에 `Microsoft\Windows\PowerShell\ModuleAnalysisCache`를 만듦. `PSModuleAnalysisCachePath`를 `%TEMP%`로 주면 안 만듦 |
+| 쓰기로 연 폴더의 `.git` (M7) | 셸과 파일 도구 모두 `.git/config`와 새 파일 쓰기 성공. 금지 규칙을 걸면 둘 다 실패하고 같은 폴더의 다른 파일은 성공 |
+| 괄호와 공백이 든 폴더 열기 (M7) | `par (x86)` 폴더에 셸과 파일 도구 모두 쓰기 성공 |
 | 명명된 파이프 잠금 | 두 번째는 `EADDRINUSE`. 잡은 프로세스를 강제로 끄면 바로 다시 잡힘 |
 
 ## 11. 정해진 것과 남은 위험

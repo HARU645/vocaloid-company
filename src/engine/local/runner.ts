@@ -1,4 +1,6 @@
 // 실행기. 작업 하나의 잠금을 잡고, 쌓인 지시를 턴으로 돌리고, 결과를 state.json에 남긴다.
+import { mergeGrants } from "../grants.js";
+import type { Grants } from "../types.js";
 import type { WorkerDriver } from "./driver.js";
 import type { InboxEntry, JobRecord, JobStateFile, JobStore } from "./job-store.js";
 import { acquireLock } from "./lock.js";
@@ -46,6 +48,7 @@ export function initialState(job: JobRecord): JobStateFile {
     progress: { lastTool: null, toolCalls: 0, lastActivityAt: null },
     refusals: [],
     grants: job.grants,
+    edited: [],
     taken: [],
     droppedInstructions: 0,
     updatedAt: new Date().toISOString(),
@@ -79,10 +82,12 @@ async function runNextTurn(
   if (prompts.length === 0) return false;
 
   const texts = await Promise.all(prompts.map((name) => store.readPrompt(job.id, name)));
+  const added = await Promise.all(prompts.map((name) => store.readGrants(job.id, name)));
   const state: JobStateFile = {
     ...initialState(job),
     conversationId: previous.conversationId,
-    grants: previous.grants,
+    grants: added.reduce<Grants>((all, g) => (g ? mergeGrants(all, g) : all), previous.grants),
+    edited: previous.edited ?? [],
     taken: prompts,
   };
   await store.writeState(job.id, state);
@@ -118,6 +123,7 @@ async function runNextTurn(
       text: outcome.text,
       error: outcome.error,
       refusals: outcome.refusals,
+      edited: [...new Set([...(state.edited ?? []), ...(outcome.edited ?? [])])],
     };
   } catch (error) {
     final = {

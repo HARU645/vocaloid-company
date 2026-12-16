@@ -7,6 +7,7 @@ import {
   type CancelOutcome,
   type Engine,
   EngineError,
+  type Grants,
   type JobResult,
   type JobStatus,
   type ModeCheck,
@@ -125,6 +126,13 @@ export class PaseoEngine implements Engine {
     });
   }
 
+  async grant(jobId: string): Promise<Grants> {
+    throw new EngineError(
+      "invalid_input",
+      `작업 "${jobId}"는 Codex나 Claude의 일이라 중간에 권한을 열 수 없습니다. 필요한 폴더를 cwd로, 도메인을 network로 정해 새로 맡기세요.`,
+    );
+  }
+
   async cancel(jobId: string): Promise<CancelOutcome> {
     const agent = await this.snapshot(jobId);
     const client = this.client;
@@ -155,6 +163,7 @@ export class PaseoEngine implements Engine {
       progress: null,
       refusals: null,
       grants: null,
+      edited: null,
     };
   }
 

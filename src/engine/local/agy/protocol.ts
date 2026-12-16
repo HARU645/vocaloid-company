@@ -149,6 +149,20 @@ function clip(text: string): string {
   return text.length > 500 ? `${text.slice(0, 500)}…` : text;
 }
 
+/** 훅이 남긴, 파일 도구로 고친 파일 목록. */
+export function parseEdits(content: string): string[] {
+  const edits = new Set<string>();
+  for (const line of content.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      edits.add(JSON.parse(line) as string);
+    } catch {
+      // 쓰다 만 줄은 버린다.
+    }
+  }
+  return [...edits];
+}
+
 /** 훅이 남긴 거절 기록. 같은 요청을 여러 번 했어도 하나로 본다. */
 export function parseRefusals(content: string): Refusal[] {
   const refusals = new Map<string, Refusal>();
