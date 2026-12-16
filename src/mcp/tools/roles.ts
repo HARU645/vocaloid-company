@@ -3,10 +3,10 @@ import * as z from "zod";
 import { type Engine, EngineError } from "../../engine/types.js";
 import { loadRoles, type RoleSet } from "../../roles/roles.js";
 import { FLOW } from "../instructions.js";
-import { errorPayload, run } from "../tool-result.js";
+import { errorPayload, noticesField, run } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
-export const registerRoleTools: RegisterTools = (server, { engine, rolesDir }) => {
+export const registerRoleTools: RegisterTools = (server, { engine, rolesDir, notices }) => {
   server.registerTool(
     "roles",
     {
@@ -31,6 +31,7 @@ export const registerRoleTools: RegisterTools = (server, { engine, rolesDir }) =
           })),
           invalid: checked.invalid,
           ...(checked.note !== null ? { message: checked.note } : {}),
+          ...(await noticesField(notices)),
         };
       }),
   );

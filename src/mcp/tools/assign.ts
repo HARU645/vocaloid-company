@@ -12,13 +12,13 @@ import {
   usesRole,
 } from "../assign.js";
 import { FLOW } from "../instructions.js";
-import { errorPayload, run } from "../tool-result.js";
+import { errorPayload, noticesField, run } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
 const { role, provider, model, thinking, mode, title } = assignItemShape;
 const sameWorkerSchema = z.object({ role, provider, model, thinking, mode });
 
-export const registerAssignTools: RegisterTools = (server, { engine, rolesDir }) => {
+export const registerAssignTools: RegisterTools = (server, { engine, rolesDir, notices }) => {
   server.registerTool(
     "assign",
     {
@@ -36,6 +36,7 @@ export const registerAssignTools: RegisterTools = (server, { engine, rolesDir })
           state: "running",
           ...(input.role !== undefined ? { role: input.role } : {}),
           network: startInput.network,
+          ...(await noticesField(notices)),
         };
       }),
   );
@@ -58,7 +59,12 @@ export const registerAssignTools: RegisterTools = (server, { engine, rolesDir })
         const roles = items.some(usesRole) ? await loadRoles(rolesDir) : null;
         const results = await startAll(engine, items, roles);
         const started = results.filter((r) => "job_id" in r).length;
-        return { started, failed: results.length - started, results };
+        return {
+          started,
+          failed: results.length - started,
+          results,
+          ...(await noticesField(notices)),
+        };
       }),
   );
 
@@ -102,6 +108,7 @@ export const registerAssignTools: RegisterTools = (server, { engine, rolesDir })
           failed: results.length - jobIds.length,
           job_ids: jobIds,
           results,
+          ...(await noticesField(notices)),
         };
       }),
   );

@@ -12,6 +12,7 @@
     "start": "node dist/main.js",
     "start:http": "node dist/http-main.js",
     "install:agy": "node scripts/install-agy.mjs",
+    "update:agy": "node dist/update-main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "biome check .",
