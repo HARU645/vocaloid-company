@@ -1,12 +1,12 @@
 # vocaloid-company
 
-Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GPT가 지휘자가 되어, PC에서 도는 Claude Code, Codex 일꾼에게 역할을 나눠 일을 맡긴다. Gemini 일꾼은 v1에서 거절한다.
+Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GPT가 지휘자가 되어, PC에서 도는 Claude Code, Codex, Gemini(린) 일꾼에게 역할을 나눠 일을 맡긴다.
 
 - 역할(모델, 권한, 지시문, 지휘용 메모)을 정해 두고 맡기기
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M5(ChatGPT 연결, 웹·폰 연결)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+Codex와 Claude는 [Paseo](https://github.com/getpaseo/paseo) 데몬으로, 린은 자체 엔진으로 돌린다. 현재 M6(자체 엔진 뼈대와 린)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -19,7 +19,7 @@ npm run check
 
 ## Claude Code에 붙이기 (로컬 stdio)
 
-Paseo 앱이 켜져 있어야 한다. 데몬 주소가 기본값(`ws://127.0.0.1:6767/ws`)과 다르면 `PASEO_URL`, 비밀번호가 있으면 `PASEO_PASSWORD`를 넘긴다.
+Codex와 Claude 일꾼을 쓰려면 Paseo 앱이 켜져 있어야 한다. 린은 Paseo 없이 돈다([린 준비](#린gemini-준비)). 데몬 주소가 기본값(`ws://127.0.0.1:6767/ws`)과 다르면 `PASEO_URL`, 비밀번호가 있으면 `PASEO_PASSWORD`를 넘긴다.
 
 ```sh
 npm run build
@@ -39,7 +39,7 @@ codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/cla
 
 ## 웹과 폰에서 쓰기 (Cloudflare Access + Tunnel)
 
-ChatGPT와 Claude의 채팅에서(웹, 폰 포함) 쓰는 경로다. 두 앱이 같은 주소로 접속한다. 순서는 앱 → Cloudflare Access 로그인 → Cloudflare Tunnel → `127.0.0.1`의 HTTP 서버다. 서버는 요청마다 Access의 서명과 로그인한 이메일을 다시 확인한다. PC와 Paseo 앱이 켜져 있어야 한다.
+ChatGPT와 Claude의 채팅에서(웹, 폰 포함) 쓰는 경로다. 두 앱이 같은 주소로 접속한다. 순서는 앱 → Cloudflare Access 로그인 → Cloudflare Tunnel → `127.0.0.1`의 HTTP 서버다. 서버는 요청마다 Access의 서명과 로그인한 이메일을 다시 확인한다. PC가 켜져 있어야 하고, Codex와 Claude 일꾼을 쓰려면 Paseo 앱도 켜져 있어야 한다.
 
 Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 순서를 지키면 로그인 없는 주소가 열리는 구간이 없다. 아래 예시는 `vc.tnmy.uk`를 쓴다.
 
@@ -115,7 +115,7 @@ Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 
 | `status` | 상태(running, needs_permission, done, failed, cancelled), 공급자 능력, 연 도메인(`network`) |
 | `result` | 끝난 일의 마지막 답변. 기다리지 않는다 |
 | `steer` | 진행 중인 일에 지시를 덧붙인다 |
-| `cancel` | 진행 중인 일을 중단한다 |
+| `cancel` | 진행 중인 일을 중단하고 실제 상태를 돌려준다 |
 
 ## 작업별 인터넷
 
@@ -128,7 +128,8 @@ Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 
 - `network`를 생략하거나 `domains`가 빈 배열이면 웹 읽기 도구는 꺼진다. 이때 `claude`는 셸(Bash, PowerShell)을 승인 없이 쓴다. 셸에서 인터넷으로 나가는 것까지는 막지 못한다.
 - 도메인 이름만 받는다. 최대 20개. 대문자, 앞뒤 공백, 끝의 점은 정리하고 같은 값은 하나로 합친다.
 - 웹 전체(`*`, `*.com`), 와일드카드(`*.python.org`), 주소(`https://a.com`, `a.com/path`, `a.com:443`), IP 주소, `localhost`는 `invalid_network`로 거절한다. 웹은 지휘자가 고른 사이트만 읽는다.
-- 도메인을 미리 열 수 있는 공급자는 `claude`뿐이다. 웹 읽기 도구(`WebFetch`)로 그 도메인을 승인 없이 읽는다. 대신 그 작업에는 셸이 없다. 웹 페이지에 속은 일꾼이 PC에서 명령을 실행하지 못하게 하기 위해서다.
+- `claude`는 웹 읽기 도구(`WebFetch`)로 연 도메인을 승인 없이 읽는다. 대신 그 작업에는 셸이 없다. 웹 페이지에 속은 일꾼이 PC에서 명령을 실행하지 못하게 하기 위해서다.
+- `gemini`(린)는 샌드박스 안 셸에서 연 도메인과 그 하위 도메인에 접속한다. 패키지 설치에 쓴다. 셸이 작업 폴더와 연 도메인 안에 갇혀 있어 둘을 함께 준다. 작업 폴더의 내용이 연 도메인으로 나갈 수는 있다.
 - `codex`에는 도메인을 미리 열 수 없다. 도메인을 넣으면 거절한다. 샌드박스 안의 셸에는 인터넷이 없다.
 - `claude`의 허용 밖 요청(웹 검색, 다른 도메인, 작업 폴더 밖 파일 수정 등)은 묻지 않고 거절한다. 일꾼은 거절된 요청을 마지막 답변에 적도록 안내받는다.
 - `codex`의 샌드박스 밖 실행은 승인 요청이 된다. 일은 `needs_permission`으로 멈추고, 하루가 Paseo 앱에서 승인하거나 거절한다. 지휘자는 승인할 수 없다.
@@ -198,11 +199,26 @@ $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.vocaloid-company\worker-homes\claude
 ```
 
 - 전용 공급자가 없으면 `assign`은 "Paseo에 일꾼용 공급자 vc-codex(또는 vc-claude)가 없습니다"로 거절하고, `roles`는 그 역할을 `invalid`에 넣는다.
-- Gemini(`antigravity`)는 v1에서 거절한다. 웹 검색을 끌 수 없고 파일 쓰기를 가둘 수 없기 때문이다(2026-12-14 실측, [docs/paseo-notes.md](docs/paseo-notes.md)).
+- Paseo를 거치는 Gemini(`antigravity`)는 거절한다. 웹 검색을 끌 수 없고 파일 쓰기를 가둘 수 없기 때문이다(2026-12-14 실측, [docs/paseo-notes.md](docs/paseo-notes.md)). `gemini`를 쓴다.
+
+## 린(Gemini) 준비
+
+Antigravity CLI(`agy`)를 설치하고 한 번 로그인한 PC에서 아래를 한 번 실행한다. 지금 설치된 `agy`를 `%USERPROFILE%\.vocaloid-company\clis\agy\<버전>\`에 복사한다. 평소 쓰는 `agy`와 설정은 건드리지 않고, 다시 로그인하지 않아도 된다.
+
+```powershell
+npm run install:agy
+```
+
+- 역할이나 `assign`의 `provider`에 `gemini`를 쓴다. 모델을 생략하면 `gemini-4-neon-high`이고, `thinking`(low, medium, high, xhigh)을 주면 그 수준으로 바꾼다.
+- 작업 폴더 안에서는 자유롭게 고치고 명령을 실행한다. 폴더 밖과 인터넷은 막힌다. 막힌 파일 요청은 결과의 `refusals`에, 셸에서 막힌 일은 답변에 나온다.
+- 웹 검색은 없다. 커밋하지 않는다. 커밋은 지휘자가 한다.
+- 작업 폴더(git 저장소면 루트까지)의 `.agents`, `_agents`, `.agent`, `_agent`에 훅, MCP 설정, 플러그인이 있으면 시작하지 않는다. 샌드박스 밖에서 실행되기 때문이다. `skills`, `rules`, `workflows`, `.md`는 있어도 된다.
+- 작업 폴더를 `%TEMP%` 아래에 두지 않는다. 샌드박스가 `%TEMP%` 전체를 열어 둔다.
+- 작업 기록은 `%USERPROFILE%\.vocaloid-company\jobs\`에 남고, 끝난 지 30일이 지나면 지워진다. 문제를 볼 때는 작업 폴더의 `events.jsonl`을 본다.
 
 ## 역할
 
-역할은 Markdown 파일 하나다. 파일 이름이 역할 이름이고(영어 소문자, 숫자, 하이픈), 본문이 일꾼에게 주는 기본 지시문이다.
+역할은 Markdown 파일 하나다. 파일 이름이 역할 이름이고(영어 소문자, 숫자, 하이픈), 일꾼 이름이 아니라 맡는 일로 짓는다. 본문이 일꾼에게 주는 기본 지시문이다.
 
 ```markdown
 ---
@@ -217,7 +233,7 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 
 | 필드 | 필수 | 내용 |
 | --- | --- | --- |
-| `provider` | 예 | `codex`, `claude`. `antigravity`(Gemini)는 v1에서 거절된다 |
+| `provider` | 예 | `codex`, `claude`, `gemini`(린) |
 | `when_to_use` | 예 | 지휘자가 역할을 고를 때 읽는 메모 |
 | `model` | 아니오 | 생략하면 공급자 기본 모델 |
 | `thinking` | 아니오 | 사고 수준. 생략하면 공급자 기본값 |
@@ -225,7 +241,7 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 
 역할 파일에는 인터넷 칸이 없다. 인터넷은 작업마다 지휘자가 `network`로 정한다.
 
-역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 3개(implementer, reviewer, reader)를 복사해 시작한다.
+역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 4개(implementer, implementer-gemini, reviewer, reader)를 복사해 시작한다.
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.vocaloid-company\roles"
@@ -237,4 +253,5 @@ Copy-Item D:\haru\claude_code_project\vocaloid-company\roles.example\*.md "$env:
 | 환경 변수 | 내용 |
 | --- | --- |
 | `VOCALOID_ROLES_DIR` | 역할 폴더를 바꾼다 |
+| `VOCALOID_HOME` | 작업 기록, 전용 `agy`, 린 설정을 두는 폴더. 기본 `%USERPROFILE%\.vocaloid-company` |
 | `VOCALOID_WAIT_MAX_SECONDS` | `wait` 한 번의 상한(초). 기본 45 |

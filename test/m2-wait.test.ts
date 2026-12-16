@@ -39,6 +39,7 @@ describe("wait", () => {
       needs_attention: [],
       still_running: [],
       unknown: [],
+      unavailable: [],
       timed_out: false,
       timeout_seconds: 45,
     });
@@ -50,6 +51,7 @@ describe("wait", () => {
         text: `answer ${i}`,
         error: null,
         network: { domains: [] },
+        refusals: null,
       });
     }
     expect(clock.now()).toBe(0);
@@ -73,10 +75,13 @@ describe("wait", () => {
       ).toEqual({
         isError: false,
         data: {
-          finished: [{ job_id: first, state, text, error, network: { domains: [] } }],
+          finished: [
+            { job_id: first, state, text, error, network: { domains: [] }, refusals: null },
+          ],
           needs_attention: [],
           still_running: [running],
           unknown: [],
+          unavailable: [],
           timed_out: false,
           timeout_seconds: 4,
         },
@@ -96,6 +101,7 @@ describe("wait", () => {
         needs_attention: [{ job_id: pending, state: "needs_permission" }],
         still_running: [active],
         unknown: [],
+        unavailable: [],
         timed_out: false,
       },
     });
@@ -113,6 +119,7 @@ describe("wait", () => {
           needs_attention: [],
           still_running: [id],
           unknown: [],
+          unavailable: [],
           timed_out: true,
           timeout_seconds: 45,
         },

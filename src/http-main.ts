@@ -5,7 +5,7 @@ import { createServer as createNodeServer, type IncomingMessage } from "node:htt
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { toNodeHandler } from "@modelcontextprotocol/node";
-import { paseoEngineFromEnv } from "./engine/paseo/from-env.js";
+import { engineFromEnv } from "./engine/from-env.js";
 import { createAccessVerifier } from "./http/access.js";
 import { loadHttpConfig } from "./http/config.js";
 import { createHttpHandler } from "./http/handler.js";
@@ -26,7 +26,7 @@ function log(message: string): void {
 try {
   const config = await loadHttpConfig();
   const handler = createHttpHandler({
-    engine: paseoEngineFromEnv(),
+    engine: engineFromEnv(),
     verify: createAccessVerifier(config),
     publicHostname: config.public_hostname,
     log,

@@ -15,7 +15,7 @@ export interface EngineCapabilities {
 }
 
 export interface StartJobInput {
-  /** 공급자 이름. 예: "codex", "claude" */
+  /** 공급자 이름. 예: "codex", "claude", "gemini" */
   provider: string;
   /** 생략하면 공급자 기본 모델 */
   model?: string;
@@ -33,6 +33,25 @@ export interface StartJobInput {
   network: NetworkGrant;
 }
 
+/** 진행 상황. 지휘자가 일이 움직이고 있는지 볼 때 쓴다. */
+export interface Progress {
+  lastTool: string | null;
+  toolCalls: number;
+  lastActivityAt: string | null;
+}
+
+/** 폴더 밖이라서 거절한 파일 요청 */
+export interface Refusal {
+  kind: "read" | "write" | "other";
+  target: string;
+}
+
+/** 작업 폴더 밖으로 열어 준 것 */
+export interface Grants {
+  folders: { path: string; access: "read" | "write" }[];
+  domains: string[];
+}
+
 export interface JobStatus {
   jobId: string;
   state: JobState;
@@ -46,6 +65,10 @@ export interface JobStatus {
   capabilities: EngineCapabilities;
   /** 열어 준 도메인. null은 기록이 없는 일(M4 이전에 맡긴 일) */
   network: NetworkGrant | null;
+  /** 아래 셋은 엔진이 기록하지 않으면 null */
+  progress: Progress | null;
+  refusals: Refusal[] | null;
+  grants: Grants | null;
 }
 
 export interface JobResult {
@@ -55,6 +78,14 @@ export interface JobResult {
   text: string | null;
   error: string | null;
   network: NetworkGrant | null;
+  refusals: Refusal[] | null;
+}
+
+/** 중단을 요청한 뒤의 실제 상태. 그 사이 일이 끝났으면 done일 수 있다. */
+export interface CancelOutcome {
+  state: JobState;
+  /** 중단하면서 버린, 아직 시작하지 않은 지시의 수. 엔진이 모르면 null */
+  droppedInstructions: number | null;
 }
 
 export type SteerDelivery = "applied" | "queued";
@@ -67,7 +98,7 @@ export interface Engine {
   /** 공급자와 권한 모드를 start가 받아 줄지 미리 본다. mode를 생략하면 기본으로 골라질 모드를 돌려준다. */
   checkMode(provider: string, mode?: string): Promise<ModeCheck>;
   steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }>;
-  cancel(jobId: string): Promise<void>;
+  cancel(jobId: string): Promise<CancelOutcome>;
   status(jobId: string): Promise<JobStatus>;
   result(jobId: string): Promise<JobResult>;
   close(): Promise<void>;

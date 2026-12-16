@@ -1,7 +1,12 @@
 // MCP 도구 정의. 엔진 인터페이스만 알고, 어떤 실행기가 뒤에 있는지는 모른다.
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { type Engine, EngineError, type NetworkGrant } from "../engine/types.js";
+import {
+  type Engine,
+  EngineError,
+  type EngineErrorCode,
+  type NetworkGrant,
+} from "../engine/types.js";
 import { FINDINGS_INSTRUCTION } from "../review/findings.js";
 import { loadRoles, type RoleSet, resolveRolesDir } from "../roles/roles.js";
 import {
@@ -24,7 +29,7 @@ import {
 } from "./wait.js";
 
 export const SERVER_NAME = "vocaloid-company";
-export const SERVER_VERSION = "0.5.0";
+export const SERVER_VERSION = "0.6.0";
 
 export interface ServerOptions {
   /** 역할 파일 폴더. 생략하면 VOCALOID_ROLES_DIR, 그것도 없으면 홈 폴더의 .vocaloid-company/roles */
@@ -40,15 +45,15 @@ const FLOW =
   "권장 흐름: roles로 역할을 고른다 → assign 또는 assign_many로 맡긴다 → wait로 기다린다(끝난 일이 나오면 남은 ID로 다시 wait) → 필요하면 result로 답변을 다시 읽는다. 코드 리뷰처럼 같은 일을 여러 명에게 맡길 때: assign_same으로 맡긴다 → 받은 job_ids로 gather를 부른다(still_running이 남아 있으면 같은 job_ids로 다시 gather).";
 
 /** 앱이 연결할 때 한 번 읽는 서버 안내. ChatGPT는 앞 512자만으로 뜻이 통하게 쓰라고 안내한다. */
-export const SERVER_INSTRUCTIONS = `하루의 Windows PC에서 도는 코딩 에이전트(Codex, Claude Code)에게 일을 맡기는 서버다. PC의 파일·코드를 다루는 일, 여러 모델에게 함께 맡길 일, 오래 걸리는 일에 쓴다. PC가 필요 없는 짧은 일에는 쓰지 않는다. 순서: roles → assign 또는 assign_many → wait. 같은 리뷰를 여러 명에게 맡길 때는 assign_same → gather. wait와 gather는 한 번에 오래 기다리지 않으므로 still_running이 남으면 다시 부른다. needs_attention은 하루가 PC의 Paseo 앱에서 승인해야 진행된다.
+export const SERVER_INSTRUCTIONS = `하루의 Windows PC에서 도는 코딩 에이전트(Codex, Claude Code, Gemini)에게 일을 맡기는 서버다. PC의 파일·코드를 다루는 일, 여러 모델에게 함께 맡길 일, 오래 걸리는 일에 쓴다. PC가 필요 없는 짧은 일에는 쓰지 않는다. 순서: roles → assign 또는 assign_many → wait. 같은 리뷰를 여러 명에게 맡길 때는 assign_same → gather. wait와 gather는 한 번에 오래 기다리지 않으므로 still_running이 남으면 다시 부른다. needs_attention은 Codex나 Claude가 승인을 기다리는 일이고, 하루가 PC의 Paseo 앱에서 승인해야 진행된다.
 
-맡기기 전에 작업 폴더(cwd)의 절대 경로를 모르면 하루에게 묻는다. 일꾼은 이 대화를 보지 못하므로 필요한 맥락을 prompt에 모두 적는다. 웹 읽기는 기본으로 꺼져 있고 network.domains로 작업마다 연다. 도메인을 연 일꾼은 셸 명령을 쓸 수 없으므로, 웹 조사와 명령 실행이 모두 필요하면 두 작업으로 나눈다. 일꾼의 답변에 거절된 요청이 적혀 있으면 하루에게 알리거나 나눠서 다시 맡긴다. 작업 ID는 다음 대화에서도 쓸 수 있으므로 일이 남은 채 답변을 끝낼 때는 ID를 함께 적는다.`;
+맡기기 전에 작업 폴더(cwd)의 절대 경로를 모르면 하루에게 묻는다. 일꾼은 이 대화를 보지 못하므로 필요한 맥락을 prompt에 모두 적는다. 웹 읽기는 기본으로 꺼져 있고 network.domains로 작업마다 연다. 도메인을 연 claude는 셸 명령을 쓸 수 없으므로, 웹 조사와 명령 실행이 모두 필요하면 두 작업으로 나눈다. gemini(린)는 샌드박스 안에서 일해서 셸과 도메인을 함께 쓸 수 있고, Paseo 앱이 꺼져 있어도 된다. 린은 커밋하지 않는다. refusals나 답변에 거절된 요청이 있으면 하루에게 알리거나 나눠서 다시 맡긴다. 작업 ID는 다음 대화에서도 쓸 수 있으므로 일이 남은 채 답변을 끝낼 때는 ID를 함께 적는다.`;
 
 const { role, provider, model, thinking, mode, title } = assignItemShape;
 const sameWorkerSchema = z.object({ role, provider, model, thinking, mode });
 
 const NETWORK_OUTPUT =
-  "network.domains는 맡길 때 미리 열어 준 도메인이고(그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않음), 빈 배열은 미리 연 도메인 없음(claude는 이때 셸로 인터넷에 나갈 수 있고 그 접근은 기록되지 않음), null은 M4 이전 작업이라 기록 없음이다.";
+  "network.domains는 맡길 때 미리 열어 준 도메인이고(그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않음), 빈 배열은 미리 연 도메인 없음(claude는 이때 셸로 인터넷에 나갈 수 있고 그 접근은 기록되지 않음), null은 M4 이전 작업이라 기록 없음이다. refusals는 작업 폴더 밖이라 거절된 파일 요청이고(gemini만 기록, 나머지는 null), 셸 안에서 막힌 일은 답변에만 나온다.";
 
 const jobIdInput = z.object({
   job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),
@@ -97,7 +102,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "assign",
     {
       title: "일 맡기기",
-      description: `PC의 코딩 에이전트(Codex, Claude Code) 하나에게 일을 맡긴다. role(역할 이름)과 provider(공급자) 중 하나만 넣는다. 인터넷은 기본으로 꺼져 있고, 필요하면 network.domains에 열 도메인을 적는다. 응답의 network는 실제로 열린 도메인이다. 기다리지 않고 바로 작업 ID를 돌려준다. 여러 일을 한 번에 맡기려면 assign_many를 쓴다. ${FLOW}`,
+      description: `PC의 코딩 에이전트(Codex, Claude Code, Gemini) 하나에게 일을 맡긴다. role(역할 이름)과 provider(공급자) 중 하나만 넣는다. 인터넷은 기본으로 꺼져 있고, 필요하면 network.domains에 열 도메인을 적는다. 응답의 network는 실제로 열린 도메인이다. 기다리지 않고 바로 작업 ID를 돌려준다. 여러 일을 한 번에 맡기려면 assign_many를 쓴다. ${FLOW}`,
       inputSchema: assignItemSchema,
     },
     async (input) =>
@@ -154,7 +159,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
           .describe(
             "일꾼 목록. 항목마다 role과 provider 중 하나만 넣는다. 순서가 결과의 index가 된다",
           ),
-        title: title.describe("Paseo 앱에 보일 짧은 제목. 모든 일꾼에 같은 제목이 붙는다"),
+        title: title.describe("작업을 구분할 짧은 제목. 모든 일꾼에 같은 제목이 붙는다"),
         network: networkInput,
       }),
     },
@@ -184,7 +189,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "gather",
     {
       title: "같은 일의 결과 모아 묶기",
-      description: `assign_same으로 맡긴 일이 전부 끝날 때까지(done, failed, cancelled) 기다린 뒤, 일꾼들의 지적을 같은 위치(같은 파일, 가까운 줄)끼리 묶어 돌려준다. 묶기는 코드가 규칙대로 하고 판단은 하지 않는다. groups는 여러 일꾼이 함께 짚은 위치가 먼저 나오고, reporters는 그 위치를 짚은 일꾼 수, of는 형식대로 답한 일꾼 수다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 다 끝나지 않으면 그때까지 끝난 일만 묶어 돌려준다. still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다(매번 처음부터 다시 모은다). complete가 true면 더 기다릴 일이 없다. unparsed는 답변이 형식에 맞지 않아 묶지 못한 일이다. unparsed의 text를 직접 읽거나 steer로 형식대로 다시 써 달라고 요청한다. not_done은 실패했거나 중단된 일이다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단한다. 모르는 작업 ID는 unknown에 따로 나온다. workers 항목의 ${NETWORK_OUTPUT}`,
+      description: `assign_same으로 맡긴 일이 전부 끝날 때까지(done, failed, cancelled) 기다린 뒤, 일꾼들의 지적을 같은 위치(같은 파일, 가까운 줄)끼리 묶어 돌려준다. 묶기는 코드가 규칙대로 하고 판단은 하지 않는다. groups는 여러 일꾼이 함께 짚은 위치가 먼저 나오고, reporters는 그 위치를 짚은 일꾼 수, of는 형식대로 답한 일꾼 수다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 다 끝나지 않으면 그때까지 끝난 일만 묶어 돌려준다. still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다(매번 처음부터 다시 모은다). complete가 true면 더 기다릴 일이 없다. unparsed는 답변이 형식에 맞지 않아 묶지 못한 일이다. unparsed의 text를 직접 읽거나 steer로 형식대로 다시 써 달라고 요청한다. not_done은 실패했거나 중단된 일이다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단한다. 모르는 작업 ID는 unknown에, 엔진이 꺼져 지금 읽지 못한 일은 unavailable에 따로 나온다. workers 항목의 ${NETWORK_OUTPUT}`,
       inputSchema: z.object({
         job_ids: z
           .array(z.string().min(1))
@@ -208,6 +213,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
           clock,
         });
         if (outcome.workers.length === 0) {
+          throwIfUnavailable(outcome.unavailable);
           throw new EngineError(
             "job_not_found",
             `넣은 작업 ID를 하나도 찾지 못했습니다 (${outcome.unknown.map((u) => u.job_id).join(", ")}). assign_same이 돌려준 job_ids를 그대로 넣었는지 확인하세요.`,
@@ -221,7 +227,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "wait",
     {
       title: "끝날 때까지 기다리기",
-      description: `맡긴 일 중 하나라도 끝나면(done, failed, cancelled) 바로 돌아온다. finished에는 끝난 일의 상태와 답변(text)·오류가 함께 들어 있어 result를 따로 부를 필요가 없다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단하고, 처리될 때까지 다음 wait의 job_ids에서 뺀다. still_running이 남아 있으면 그 ID로 wait를 다시 부른다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 아무 일도 끝나지 않으면 timed_out이 true다. 이때는 같은 ID로 다시 부르면 된다. 모르는 작업 ID는 unknown에 따로 나온다. finished 항목의 ${NETWORK_OUTPUT}`,
+      description: `맡긴 일 중 하나라도 끝나면(done, failed, cancelled) 바로 돌아온다. finished에는 끝난 일의 상태와 답변(text)·오류가 함께 들어 있어 result를 따로 부를 필요가 없다. needs_attention은 일꾼이 권한 승인을 기다리는 일이다. 이 일은 저절로 진행되지 않으므로 하루에게 Paseo 앱에서 승인해 달라고 하거나 cancel로 중단하고, 처리될 때까지 다음 wait의 job_ids에서 뺀다. still_running이 남아 있으면 그 ID로 wait를 다시 부른다. 한 번에 최대 ${waitMaxSeconds}초 기다리고, 그 안에 아무 일도 끝나지 않으면 timed_out이 true다. 이때는 같은 ID로 다시 부르면 된다. 모르는 작업 ID는 unknown에, 엔진이 꺼져 지금 읽지 못한 일은 unavailable에 따로 나온다. finished 항목의 ${NETWORK_OUTPUT}`,
       inputSchema: z.object({
         job_ids: z.array(z.string().min(1)).min(1).max(20).describe("기다릴 작업 ID 목록"),
         timeout_seconds: z
@@ -243,6 +249,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
         const knownCount =
           outcome.finished.length + outcome.needs_attention.length + outcome.still_running.length;
         if (knownCount === 0) {
+          throwIfUnavailable(outcome.unavailable);
           throw new EngineError(
             "job_not_found",
             `넣은 작업 ID를 하나도 찾지 못했습니다 (${outcome.unknown.map((u) => u.job_id).join(", ")}). assign 또는 assign_many가 돌려준 작업 ID를 그대로 넣었는지 확인하세요.`,
@@ -256,7 +263,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "status",
     {
       title: "작업 상태",
-      description: `맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다. ${NETWORK_OUTPUT}`,
+      description: `맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다. progress는 마지막 도구, 도구 호출 수, 마지막 움직임 시각이고 gemini만 기록한다. ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -275,6 +282,13 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
           error: s.error,
           capabilities: { live_steer: s.capabilities.liveSteer, cancel: s.capabilities.cancel },
           network: s.network,
+          progress: s.progress && {
+            last_tool: s.progress.lastTool,
+            tool_calls: s.progress.toolCalls,
+            last_activity_at: s.progress.lastActivityAt,
+          },
+          refusals: s.refusals,
+          grants: s.grants,
         };
       }),
   );
@@ -296,6 +310,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
           text: r.text,
           error: r.error,
           network: r.network,
+          refusals: r.refusals,
         };
       }),
   );
@@ -322,18 +337,29 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     "cancel",
     {
       title: "작업 중단",
-      description: "진행 중인 일을 중단한다. 중단한 일의 state는 cancelled가 된다.",
+      description:
+        "진행 중인 일을 중단하고 실제 상태를 돌려준다. 보통 cancelled지만, 그 사이 끝났으면 done이나 failed이고, 10초 안에 멈추지 않으면 running이다. dropped_instructions는 시작하기 전에 함께 버린 지시의 수다.",
       inputSchema: jobIdInput,
       annotations: { destructiveHint: true },
     },
     async ({ job_id }) =>
       run(async () => {
-        await engine.cancel(job_id);
-        return { job_id, state: "cancelled" };
+        const { state, droppedInstructions } = await engine.cancel(job_id);
+        return {
+          job_id,
+          state,
+          ...(droppedInstructions !== null ? { dropped_instructions: droppedInstructions } : {}),
+        };
       }),
   );
 
   return server;
+}
+
+/** 찾은 일이 하나도 없고 엔진이 꺼진 탓이면 "없는 작업"이 아니라 그 이유를 알린다. */
+function throwIfUnavailable(unavailable: readonly { error: string; message: string }[]): void {
+  const first = unavailable[0];
+  if (first) throw new EngineError(first.error as EngineErrorCode, first.message);
 }
 
 type StartOutcome =
@@ -372,7 +398,7 @@ interface CheckedRoles {
 
 /**
  * 역할의 공급자와 권한 모드를 엔진에 물어, 맡겨도 거절될 역할(위험 단계 모드, 없는 모드, 없는 공급자)을 invalid로 옮긴다.
- * 엔진이 꺼져 있으면 검사를 건너뛰고 그 사실을 알린다. 이때도 assign은 같은 검사를 거치므로 위험 단계 모드가 통과하지는 않는다.
+ * 엔진이 꺼져 있어 확인하지 못한 역할은 목록에 남기고 그 사실을 알린다. 이때도 assign은 같은 검사를 거치므로 위험 단계 모드가 통과하지는 않는다.
  */
 async function checkRoleModes(engine: Engine, set: RoleSet): Promise<CheckedRoles> {
   if (!set.dirExists) {
@@ -382,17 +408,20 @@ async function checkRoleModes(engine: Engine, set: RoleSet): Promise<CheckedRole
       note: `역할 폴더 "${set.dir}"가 없습니다. 폴더를 만들고 저장소의 roles.example 안 파일을 복사해 넣으세요.`,
     };
   }
-  const cache = new Map<string, Promise<string | null>>();
-  const check = (provider: string, mode: string | undefined): Promise<string | null> => {
+  type Checked = { reason: string | null; unchecked?: string };
+  const cache = new Map<string, Promise<Checked>>();
+  const check = (provider: string, mode: string | undefined): Promise<Checked> => {
     const key = JSON.stringify([provider, mode ?? null]);
     let pending = cache.get(key);
     if (!pending) {
       pending = engine
         .checkMode(provider, mode)
-        .then((r) => (r.ok ? null : r.reason))
-        .catch((error: unknown) => {
-          if (error instanceof EngineError && error.code === "engine_unavailable") throw error;
-          return errorPayload(error).message;
+        .then((r): Checked => ({ reason: r.ok ? null : r.reason }))
+        .catch((error: unknown): Checked => {
+          const { message } = errorPayload(error);
+          return error instanceof EngineError && error.code === "engine_unavailable"
+            ? { reason: null, unchecked: message }
+            : { reason: message };
         });
       cache.set(key, pending);
     }
@@ -401,22 +430,27 @@ async function checkRoleModes(engine: Engine, set: RoleSet): Promise<CheckedRole
 
   const roles: RoleSet["roles"] = [];
   const invalid = [...set.invalid];
-  try {
-    const reasons = await Promise.all(set.roles.map((r) => check(r.provider, r.mode)));
-    set.roles.forEach((role, i) => {
-      const reason = reasons[i];
-      if (reason == null) roles.push(role);
-      else
-        invalid.push({ file: `${role.name}.md`, reason: `역할 파일 "${role.name}.md": ${reason}` });
-    });
-  } catch (error) {
-    return {
-      roles: set.roles,
-      invalid,
-      note: `엔진에 연결하지 못해 역할의 공급자와 권한 모드는 확인하지 못했습니다. ${errorPayload(error).message}`,
-    };
-  }
+  const unchecked: string[] = [];
+  let cause = "";
+  const results = await Promise.all(set.roles.map((r) => check(r.provider, r.mode)));
+  set.roles.forEach((role, i) => {
+    const result = results[i];
+    if (result?.reason != null) {
+      const reason = `역할 파일 "${role.name}.md": ${result.reason}`;
+      invalid.push({ file: `${role.name}.md`, reason });
+      return;
+    }
+    roles.push(role);
+    if (result?.unchecked !== undefined) {
+      unchecked.push(role.name);
+      cause = result.unchecked;
+    }
+  });
   invalid.sort((a, b) => a.file.localeCompare(b.file));
+  if (unchecked.length > 0) {
+    const note = `엔진에 연결하지 못해 역할(${unchecked.join(", ")})의 공급자와 권한 모드는 확인하지 못했습니다. ${cause}`;
+    return { roles, invalid, note };
+  }
   const note =
     roles.length === 0 && invalid.length === 0
       ? `역할 폴더 "${set.dir}"에 역할 파일(.md)이 없습니다. 저장소의 roles.example 안 파일을 복사해 넣으세요.`

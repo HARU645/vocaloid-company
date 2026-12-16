@@ -1,0 +1,204 @@
+// 작업 폴더 읽기와 쓰기. 여러 서버와 실행기가 같은 폴더를 보므로 파일은 항상 통째로 바꿔 넣는다.
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Grants, Progress, Refusal } from "../types.js";
+
+export const COMPANY_HOME_ENV = "VOCALOID_HOME";
+
+const JOB_ID = /^vc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export interface JobRecord {
+  id: string;
+  provider: string;
+  model: string | null;
+  thinking: string | null;
+  mode: string | null;
+  cwd: string;
+  systemPrompt: string | null;
+  title: string | null;
+  cliVersion: string | null;
+  createdAt: string;
+  /** 맡길 때 열어 준 것 */
+  grants: Grants;
+}
+
+export interface JobStateFile {
+  state: "running" | "done" | "failed" | "cancelled";
+  conversationId: string | null;
+  text: string | null;
+  error: string | null;
+  progress: Progress;
+  refusals: Refusal[];
+  grants: Grants;
+  /** 마지막 턴이 가져간 inbox 파일 이름. done으로 옮기기 전에 죽어도 새 지시로 다시 읽지 않게 남긴다 */
+  taken: string[];
+  droppedInstructions: number;
+  updatedAt: string;
+}
+
+export interface InboxEntry {
+  name: string;
+  kind: "prompt" | "cancel";
+}
+
+export function resolveCompanyHome(env: NodeJS.ProcessEnv = process.env): string {
+  // 실행기는 다른 폴더에서 뜨므로 상대 경로를 그대로 넘기면 서로 다른 곳을 본다.
+  return resolve(env[COMPANY_HOME_ENV]?.trim() || join(homedir(), ".vocaloid-company"));
+}
+
+export function newJobId(): string {
+  return `vc-${randomUUID()}`;
+}
+
+/** "vc-"로 시작하면 자체 엔진의 ID로 본다. 형식이 틀린 ID도 이쪽에서 "없는 작업"으로 답한다. */
+export function isLocalJobId(jobId: string): boolean {
+  return jobId.startsWith("vc-");
+}
+
+let sequence = 0;
+
+export class JobStore {
+  readonly jobsDir: string;
+
+  constructor(readonly home: string) {
+    this.jobsDir = join(home, "jobs");
+  }
+
+  /** ID가 경로가 되므로 형식이 맞는 것만 받는다. */
+  dir(jobId: string): string {
+    if (!JOB_ID.test(jobId)) throw new Error(`작업 ID 형식이 아닙니다: ${jobId}`);
+    return join(this.jobsDir, jobId);
+  }
+
+  async create(job: JobRecord, firstPrompt: string): Promise<void> {
+    const dir = this.dir(job.id);
+    await mkdir(join(dir, "inbox"), { recursive: true });
+    await mkdir(join(dir, "done"), { recursive: true });
+    await this.addPrompt(job.id, firstPrompt);
+    // job.json이 있어야 작업으로 보이므로 마지막에 쓴다.
+    await writeJson(join(dir, "job.json"), job);
+  }
+
+  async readJob(jobId: string): Promise<JobRecord | null> {
+    if (!JOB_ID.test(jobId)) return null;
+    return readJson<JobRecord>(join(this.dir(jobId), "job.json"));
+  }
+
+  readState(jobId: string): Promise<JobStateFile | null> {
+    return readJson<JobStateFile>(join(this.dir(jobId), "state.json"));
+  }
+
+  writeState(jobId: string, state: JobStateFile): Promise<void> {
+    return writeJson(join(this.dir(jobId), "state.json"), state);
+  }
+
+  addPrompt(jobId: string, text: string): Promise<string> {
+    return this.add(jobId, "prompt", { text });
+  }
+
+  addCancel(jobId: string): Promise<string> {
+    return this.add(jobId, "cancel", {});
+  }
+
+  async readPrompt(jobId: string, name: string): Promise<string> {
+    const message = await readJson<{ text: string }>(join(this.dir(jobId), "inbox", name));
+    return message?.text ?? "";
+  }
+
+  /** inbox에 남은 파일. 이름에 시각이 있어 이름순이 보낸 순서다. */
+  async inbox(jobId: string): Promise<InboxEntry[]> {
+    const names = await readdir(join(this.dir(jobId), "inbox")).catch(emptyIfMissing);
+    return names.sort().flatMap((name): InboxEntry[] => {
+      if (name.endsWith("-prompt.json")) return [{ name, kind: "prompt" }];
+      if (name.endsWith("-cancel.json")) return [{ name, kind: "cancel" }];
+      return [];
+    });
+  }
+
+  async archive(jobId: string, names: readonly string[]): Promise<void> {
+    const dir = this.dir(jobId);
+    for (const name of names) {
+      await retry(() => rename(join(dir, "inbox", name), join(dir, "done", name))).catch(
+        (error: unknown) => {
+          if (!isMissing(error)) throw error;
+        },
+      );
+    }
+  }
+
+  async appendEvent(jobId: string, line: string): Promise<void> {
+    await appendFile(join(this.dir(jobId), "events.jsonl"), `${line}\n`);
+  }
+
+  async listJobIds(): Promise<string[]> {
+    const names = await readdir(this.jobsDir).catch(emptyIfMissing);
+    return names.filter((name) => JOB_ID.test(name));
+  }
+
+  /** 지우는 사이 들어온 지시를 잃지 않게, 먼저 이름을 바꿔 새 지시를 막고 남은 지시가 없을 때만 지운다. */
+  async remove(jobId: string): Promise<void> {
+    const dir = this.dir(jobId);
+    const retired = join(this.jobsDir, `removing-${jobId}`);
+    await rename(dir, retired);
+    const left = await readdir(join(retired, "inbox")).catch(emptyIfMissing);
+    if (left.length > 0) await rename(retired, dir);
+    else await rm(retired, { recursive: true, force: true });
+  }
+
+  private async add(jobId: string, kind: InboxEntry["kind"], body: object): Promise<string> {
+    // 같은 1ms 안에 넣은 것도 순서가 남도록 프로세스 안 번호를 붙인다.
+    const order = `${String(Date.now()).padStart(14, "0")}-${String(sequence++ % 1e6).padStart(6, "0")}`;
+    const name = `${order}-${randomUUID()}-${kind}.json`;
+    await writeJson(join(this.dir(jobId), "inbox", name), body);
+    return name;
+  }
+}
+
+async function writeJson(path: string, value: unknown): Promise<void> {
+  await writeWhole(path, JSON.stringify(value, null, 2));
+}
+
+/** 임시 이름으로 쓰고 이름을 바꿔 넣는다. 읽는 쪽이 반쯤 쓴 파일을 보지 않는다. */
+export async function writeWhole(path: string, content: string): Promise<void> {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temp, content);
+  try {
+    await retry(() => rename(temp, path));
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}
+
+export async function readJson<T>(path: string): Promise<T | null> {
+  try {
+    return JSON.parse(await retry(() => readFile(path, "utf8"))) as T;
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+/** Windows에서는 다른 프로세스가 읽는 중인 파일을 바꾸면 잠깐 실패한다. */
+async function retry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (attempt >= 20 || !["EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10 + attempt * 5));
+    }
+  }
+}
+
+export function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+function emptyIfMissing(error: unknown): string[] {
+  if (isMissing(error)) return [];
+  throw error;
+}

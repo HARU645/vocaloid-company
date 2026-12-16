@@ -173,9 +173,9 @@ export function fromPaseoProvider(paseoProvider: string): string {
 /** 일꾼 전용 설정이 없는 공급자(WORKER_PROVIDERS에 없는 이름)를 거절하는 사유. */
 export function providerRefusal(provider: string): string {
   if (provider === "antigravity") {
-    return "Gemini 일꾼은 v1에서 맡길 수 없습니다. 웹 검색을 끌 수 없고 파일 쓰기를 가둘 수 없기 때문입니다(2026-12-14 실측). 다른 공급자를 고르세요.";
+    return "Paseo를 거치는 Gemini(antigravity)는 맡길 수 없습니다. 웹 검색을 끌 수 없고 파일 쓰기를 가둘 수 없기 때문입니다(2026-12-14 실측). 공급자를 gemini로 바꾸세요.";
   }
-  return `공급자 "${provider}"는 일꾼 전용 설정이 없어 맡길 수 없습니다. codex 또는 claude를 고르세요.`;
+  return `공급자 "${provider}"는 일꾼 전용 설정이 없어 맡길 수 없습니다. codex, claude, gemini 중에서 고르세요.`;
 }
 
 export function networkLabelValue(grant: NetworkGrant): string {

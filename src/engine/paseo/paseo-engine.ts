@@ -1,10 +1,10 @@
 // Paseo 데몬 어댑터. Paseo 의존은 src/engine/paseo/ 안에만 둔다.
-import { stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
 import { createPaseoApi, type PaseoAgent, type PaseoApi } from "@getpaseo/client";
 // 중단(cancelAgent)은 공개 API의 에이전트 핸들에 없어서 내부 클라이언트를 직접 쓴다 (decisions.md 2026-12-14).
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { assertDirectory } from "../cwd.js";
 import {
+  type CancelOutcome,
   type Engine,
   EngineError,
   type JobResult,
@@ -125,7 +125,7 @@ export class PaseoEngine implements Engine {
     });
   }
 
-  async cancel(jobId: string): Promise<void> {
+  async cancel(jobId: string): Promise<CancelOutcome> {
     const agent = await this.snapshot(jobId);
     const client = this.client;
     if (!client) throw unavailable(this.url);
@@ -135,6 +135,7 @@ export class PaseoEngine implements Engine {
     await client
       .updateAgent(jobId, { labels: withCancelledLabel(agent.labels, true) })
       .catch(() => undefined);
+    return { state: "cancelled", droppedInstructions: null };
   }
 
   async status(jobId: string): Promise<JobStatus> {
@@ -151,6 +152,9 @@ export class PaseoEngine implements Engine {
       error: agent.lastError ?? null,
       capabilities: toCapabilities(agent.capabilities),
       network: readNetworkLabel(agent.labels),
+      progress: null,
+      refusals: null,
+      grants: null,
     };
   }
 
@@ -164,6 +168,7 @@ export class PaseoEngine implements Engine {
         text: null,
         error: agent.lastError ?? null,
         network: readNetworkLabel(agent.labels),
+        refusals: null,
       };
     }
     const api = await this.connect();
@@ -175,6 +180,7 @@ export class PaseoEngine implements Engine {
       text: finished.lastMessage,
       error: finished.error ?? agent.lastError ?? null,
       network: readNetworkLabel(agent.labels),
+      refusals: null,
     };
   }
 
@@ -276,20 +282,4 @@ function unavailable(url: string, cause?: unknown): EngineError {
     `Paseo 데몬(${url})에 연결할 수 없습니다. PC에서 Paseo 앱을 켠 뒤 다시 시도하세요.`,
     { cause },
   );
-}
-
-async function assertDirectory(cwd: string): Promise<void> {
-  if (!isAbsolute(cwd)) {
-    throw new EngineError(
-      "invalid_input",
-      `작업 폴더 "${cwd}"가 절대 경로가 아닙니다. C:\\ 또는 D:\\로 시작하는 전체 경로를 넣으세요.`,
-    );
-  }
-  const info = await stat(cwd).catch(() => null);
-  if (!info?.isDirectory()) {
-    throw new EngineError(
-      "invalid_input",
-      `작업 폴더 "${cwd}"가 없거나 폴더가 아닙니다. 경로를 확인하세요.`,
-    );
-  }
 }
