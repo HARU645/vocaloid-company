@@ -1,4 +1,5 @@
 import {
+  type CancelOutcome,
   type Engine,
   EngineError,
   type JobResult,
@@ -97,8 +98,9 @@ export class FakeEngine implements Engine {
     return { delivery: this.steerDelivery };
   }
 
-  async cancel(jobId: string): Promise<void> {
+  async cancel(jobId: string): Promise<CancelOutcome> {
     this.get(jobId).state = "cancelled";
+    return { state: "cancelled", droppedInstructions: null };
   }
 
   async status(jobId: string): Promise<JobStatus> {
@@ -116,6 +118,9 @@ export class FakeEngine implements Engine {
       updatedAt: null,
       error: job.error,
       capabilities: { liveSteer: true, cancel: true },
+      progress: null,
+      refusals: null,
+      grants: null,
     };
   }
 
@@ -127,6 +132,7 @@ export class FakeEngine implements Engine {
       text: job.state === "done" ? job.text : null,
       network: job.network,
       error: job.error,
+      refusals: null,
     };
   }
 

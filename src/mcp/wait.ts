@@ -1,5 +1,11 @@
 // "하나라도 끝나면 반환"하는 대기. 엔진의 status만 주기적으로 읽으므로 어떤 엔진이든 같게 동작한다.
-import { type Engine, EngineError, type JobState, type NetworkGrant } from "../engine/types.js";
+import {
+  type Engine,
+  EngineError,
+  type JobState,
+  type NetworkGrant,
+  type Refusal,
+} from "../engine/types.js";
 import { errorPayload } from "./tool-result.js";
 
 export const WAIT_MAX_ENV = "VOCALOID_WAIT_MAX_SECONDS";
@@ -29,10 +35,13 @@ export interface WaitOutcome {
     text: string | null;
     error: string | null;
     network: NetworkGrant | null;
+    refusals: Refusal[] | null;
   }[];
   needs_attention: { job_id: string; state: "needs_permission" }[];
   still_running: string[];
   unknown: { job_id: string; error: string; message: string }[];
+  /** 상태나 결과를 읽지 못한 일. 일이 없다는 뜻이 아니다 */
+  unavailable: { job_id: string; error: string; message: string }[];
   timed_out: boolean;
 }
 
@@ -56,6 +65,13 @@ export async function waitForJobs(
   const { clock } = options;
   const deadline = clock.now() + options.timeoutMs;
   const unknown: WaitOutcome["unknown"] = [];
+  const unavailable: WaitOutcome["unavailable"] = [];
+  // 엔진이 여럿이라 하나가 꺼져도 다른 엔진의 일은 계속 기다린다.
+  const setAside = (jobId: string, error: unknown) => {
+    if (!(error instanceof EngineError)) throw error;
+    const list = error.code === "job_not_found" ? unknown : unavailable;
+    list.push({ job_id: jobId, ...errorPayload(error) });
+  };
   let pending = [...new Set(jobIds)];
 
   for (;;) {
@@ -65,12 +81,8 @@ export async function waitForJobs(
           const status = await engine.status(jobId);
           return { jobId, state: status.state, network: status.network };
         } catch (error) {
-          // 모르는 ID는 그 ID만 따로 알린다. 엔진이 꺼진 것 같은 다른 오류는 호출 전체를 실패시킨다.
-          if (error instanceof EngineError && error.code === "job_not_found") {
-            unknown.push({ job_id: jobId, ...errorPayload(error) });
-            return { jobId, state: null, network: null };
-          }
-          throw error;
+          setAside(jobId, error);
+          return { jobId, state: null, network: null };
         }
       }),
     );
@@ -87,7 +99,7 @@ export async function waitForJobs(
       const results = await Promise.all(
         terminal.map(async ({ jobId, state, network }) => {
           if (state === "cancelled") {
-            return { job_id: jobId, state, text: null, error: null, network };
+            return { job_id: jobId, state, text: null, error: null, network, refusals: null };
           }
           try {
             const r = await engine.result(jobId);
@@ -97,14 +109,11 @@ export async function waitForJobs(
               text: r.text,
               error: r.error,
               network: r.network,
+              refusals: r.refusals,
             };
           } catch (error) {
-            // status와 result 사이에 일이 사라지면 그 일만 unknown으로 돌리고, 다른 일의 결과는 그대로 돌려준다.
-            if (error instanceof EngineError && error.code === "job_not_found") {
-              unknown.push({ job_id: jobId, ...errorPayload(error) });
-              return null;
-            }
-            throw error;
+            setAside(jobId, error);
+            return null;
           }
         }),
       );
@@ -121,6 +130,7 @@ export async function waitForJobs(
         ].map((job_id) => ({ job_id, state: "needs_permission" as const })),
         still_running: [...running, ...rerunning],
         unknown,
+        unavailable,
         timed_out: finished.length === 0 && attention.length === 0 && running.length > 0,
       };
     }

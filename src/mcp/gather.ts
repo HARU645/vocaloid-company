@@ -5,6 +5,7 @@ import {
   type JobState,
   type JobStatus,
   type NetworkGrant,
+  type Refusal,
 } from "../engine/types.js";
 import {
   type Finding,
@@ -28,6 +29,7 @@ export interface GatherOutcome {
     state: JobState;
     findings: number | null;
     network: NetworkGrant | null;
+    refusals: Refusal[] | null;
   }[];
   groups: {
     file: string | null;
@@ -50,20 +52,18 @@ export interface GatherOutcome {
   needs_attention: { job_id: string; state: "needs_permission" }[];
   still_running: string[];
   unknown: { job_id: string; error: string; message: string }[];
+  /** 상태나 결과를 읽지 못한 일. 일이 없다는 뜻이 아니다 */
+  unavailable: { job_id: string; error: string; message: string }[];
 }
 
 type Unknown = GatherOutcome["unknown"][number];
 
 type Collected =
-  | { kind: "parsed"; findings: Finding[] }
-  | { kind: "unparsed"; reason: string; text: string }
+  | { kind: "parsed"; findings: Finding[]; refusals: Refusal[] | null }
+  | { kind: "unparsed"; reason: string; text: string; refusals: Refusal[] | null }
   | { kind: "not_done"; state: "failed" | "cancelled"; error: string | null }
-  | { kind: "gone"; unknown: Unknown }
+  | { kind: "gone" }
   | { kind: "open"; state: "running" | "needs_permission" };
-
-function isNotFound(error: unknown): error is EngineError {
-  return error instanceof EngineError && error.code === "job_not_found";
-}
 
 function clip(text: string): string {
   if (text.length <= UNPARSED_TEXT_LIMIT) return text;
@@ -84,28 +84,29 @@ export async function gatherFindings(
   const ids = [...new Set(jobIds)];
   const statuses = new Map<string, JobStatus>();
   const unknownById = new Map<string, Unknown>();
+  const unavailableById = new Map<string, Unknown>();
+  // 엔진이 여럿이라 하나가 꺼져도 다른 엔진의 일은 계속 모은다.
+  const setAside = (jobId: string, error: unknown) => {
+    if (!(error instanceof EngineError)) throw error;
+    const byId = error.code === "job_not_found" ? unknownById : unavailableById;
+    byId.set(jobId, { job_id: jobId, ...errorPayload(error) });
+  };
   let pending = ids;
 
   for (;;) {
     const polled = await Promise.all(
       pending.map(async (jobId) => {
         try {
-          return { jobId, status: await engine.status(jobId), unknown: null };
+          return { jobId, status: await engine.status(jobId) };
         } catch (error) {
-          // 모르는 ID는 그 ID만 따로 알린다. 엔진이 꺼진 것 같은 다른 오류는 호출 전체를 실패시킨다.
-          if (isNotFound(error)) {
-            return { jobId, status: null, unknown: { job_id: jobId, ...errorPayload(error) } };
-          }
-          throw error;
+          setAside(jobId, error);
+          return { jobId, status: null };
         }
       }),
     );
     for (const p of polled) {
       if (p.status !== null) statuses.set(p.jobId, p.status);
-      else {
-        statuses.delete(p.jobId);
-        unknownById.set(p.jobId, p.unknown);
-      }
+      else statuses.delete(p.jobId);
     }
     // 승인 대기 중인 일도 계속 읽는다. 하루가 승인하면 다시 running이 되기 때문이다.
     pending = ids.filter((id) => {
@@ -141,14 +142,16 @@ export async function gatherFindings(
         const text = result.text ?? "";
         const parsed = parseFindings(text);
         return parsed.ok
-          ? { kind: "parsed", findings: parsed.findings }
-          : { kind: "unparsed", reason: parsed.reason, text: clip(text) };
+          ? { kind: "parsed", findings: parsed.findings, refusals: result.refusals }
+          : {
+              kind: "unparsed",
+              reason: parsed.reason,
+              text: clip(text),
+              refusals: result.refusals,
+            };
       } catch (error) {
-        // status와 result 사이에 일이 사라지면 그 일만 unknown으로 돌리고, 다른 일의 결과는 그대로 묶는다.
-        if (isNotFound(error)) {
-          return { kind: "gone", unknown: { job_id: status.jobId, ...errorPayload(error) } };
-        }
-        throw error;
+        setAside(status.jobId, error);
+        return { kind: "gone" };
       }
     }),
   );
@@ -162,6 +165,7 @@ export async function gatherFindings(
     needs_attention: [],
     still_running: [],
     unknown: [],
+    unavailable: [],
   };
   const reports: WorkerReport[] = [];
   const providers = new Map<string, string>();
@@ -170,10 +174,7 @@ export async function gatherFindings(
     const c = collected[i];
     if (c === undefined) return;
     const jobId = status.jobId;
-    if (c.kind === "gone") {
-      unknownById.set(jobId, c.unknown);
-      return;
-    }
+    if (c.kind === "gone") return;
     providers.set(jobId, status.provider);
     outcome.workers.push({
       job_id: jobId,
@@ -182,6 +183,7 @@ export async function gatherFindings(
       state: c.kind === "open" || c.kind === "not_done" ? c.state : status.state,
       findings: c.kind === "parsed" ? c.findings.length : null,
       network: status.network,
+      refusals: c.kind === "parsed" || c.kind === "unparsed" ? c.refusals : status.refusals,
     });
     if (c.kind === "parsed") {
       reports.push({ jobId, cwd: status.cwd, findings: c.findings });
@@ -212,10 +214,16 @@ export async function gatherFindings(
       content: item.content,
     })),
   }));
-  outcome.unknown = ids.flatMap((id) => {
-    const u = unknownById.get(id);
-    return u ? [u] : [];
-  });
-  outcome.complete = outcome.still_running.length === 0 && outcome.needs_attention.length === 0;
+  const inOrder = (byId: Map<string, Unknown>) =>
+    ids.flatMap((id) => {
+      const entry = byId.get(id);
+      return entry ? [entry] : [];
+    });
+  outcome.unknown = inOrder(unknownById);
+  outcome.unavailable = inOrder(unavailableById);
+  outcome.complete =
+    outcome.still_running.length === 0 &&
+    outcome.needs_attention.length === 0 &&
+    outcome.unavailable.length === 0;
   return outcome;
 }

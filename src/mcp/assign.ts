@@ -14,7 +14,7 @@ export const networkInput = z
   })
   .optional()
   .describe(
-    "일꾼에게 열어 줄 인터넷. 생략하면 웹 읽기 도구 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. v1에서 인터넷을 열 수 있는 공급자는 claude뿐이고 웹 읽기 도구로만 열린다. 도메인을 열면 그 일꾼은 셸 명령을 쓸 수 없다",
+    "일꾼에게 열어 줄 인터넷. 생략하면 웹 읽기 도구 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. claude는 웹 읽기 도구로만 열리고 그 작업에서는 셸 명령을 쓸 수 없다. gemini는 샌드박스 안 셸에서 그 도메인과 하위 도메인이 열린다(패키지 설치 등). codex에는 열 수 없다",
   );
 
 export const assignItemShape = {
@@ -27,7 +27,7 @@ export const assignItemShape = {
     .string()
     .min(1)
     .optional()
-    .describe('역할 없이 맡길 때의 공급자. "codex" 또는 "claude". Gemini는 v1에서 거절된다'),
+    .describe('역할 없이 맡길 때의 공급자. "codex", "claude", "gemini"(린)'),
   prompt: z.string().min(1).describe("일꾼에게 줄 지시문 전체"),
   cwd: z.string().min(1).describe("일꾼이 작업할 폴더의 절대 경로 (하루의 Windows PC 기준)"),
   model: z.string().min(1).optional().describe("모델 ID. 넣으면 역할의 모델보다 우선한다"),
@@ -43,7 +43,7 @@ export const assignItemShape = {
     .describe(
       "권한 모드 ID. 넣으면 역할의 값보다 우선한다. 생략하면 파일 수정은 되고 위험 단계는 아닌 모드를 고른다. 위험 단계 모드는 거절된다",
     ),
-  title: z.string().min(1).max(80).optional().describe("Paseo 앱에 보일 짧은 제목"),
+  title: z.string().min(1).max(80).optional().describe("작업을 구분할 짧은 제목"),
   network: networkInput,
 };
 

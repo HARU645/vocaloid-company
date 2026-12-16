@@ -32,7 +32,8 @@ Claude·ChatGPT 앱 ─ MCP 서버(stdio, HTTP)
 | `src/engine/router.ts` | 공급자와 작업 ID로 엔진을 고른다 |
 | `src/engine/local/local-engine.ts` | `Engine` 구현. 작업 폴더를 만들고 실행기를 띄우고 상태를 읽는다 |
 | `src/engine/local/job-store.ts` | 작업 폴더 읽기·쓰기 |
-| `src/engine/local/runner.ts` | 실행기 진입점. 턴을 돌리고 대기열을 처리한다 |
+| `src/engine/local/runner.ts` | 실행기. 턴을 돌리고 대기열을 처리한다. 프로세스 진입점은 `runner-main.ts` |
+| `src/engine/local/lock.ts` | 작업당 실행기 하나를 지키는 잠금 |
 | `src/engine/local/driver.ts` | CLI 드라이버 인터페이스 |
 | `src/engine/local/agy/` | 린 드라이버: 설정 만들기, 출력 해석, 훅 |
 | `src/engine/from-env.ts` | 두 진입점이 함께 쓰는 엔진 조립 |
@@ -47,7 +48,7 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 | --- | --- | --- |
 | `job.json` | 서버, 한 번 | 공급자, 모델, 사고 수준, cwd, 지시문, 역할 지시문, 제목, CLI 버전 |
 | `state.json` | 실행기 | 상태, 대화 ID, 마지막 답변, 오류, 진행 상황, 거절 목록, 열린 권한, 처리 중인 턴과 그 턴이 가져간 지시 이름, 갱신 시각 |
-| `inbox\<시각>-<UUID>.json` | 서버 | 덧붙인 지시, 권한 추가, 중단 |
+| `inbox\<시각>-<순번>-<UUID>-<종류>.json` | 서버 | 종류는 `prompt`(지시), `cancel`(중단). 권한 추가는 M7에서 더한다 |
 | `done\` | 실행기 | 처리가 끝난 `inbox` 파일 |
 | `events.jsonl` | 실행기 | CLI 출력 원문. 문제를 볼 때만 쓴다 |
 
@@ -67,6 +68,8 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 2. `state.json`이 `running`인데 잠금이 비어 있으면 `failed`. "PC가 꺼졌거나 실행기가 멈췄습니다. 작업 폴더의 변경을 확인한 뒤 steer로 이어서 시키세요."
 3. 그 밖에는 `state.json`의 상태.
 
+실행기를 5초 간격으로 세 번 띄워도 잠금이 잡히지 않으면 `failed`로 알리고 다시 빌드하라고 안내한다.
+
 ## 5. 실행기
 
 1. 잠금을 잡는다. 못 잡으면 바로 끝난다.
@@ -77,7 +80,7 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 
 - **지시 유실.** 서버는 지시를 넣은 뒤 잠금이 비어 있으면 실행기를 띄운다. 실행기는 잠금을 푼 뒤 다시 확인한다. 어느 순서로 겹쳐도 둘 중 하나가 지시를 본다.
 - **도중에 죽은 턴.** 자동으로 다시 돌리지 않는다. 파일을 이미 고쳤을 수 있다. 다음 실행기는 `state.json`에 적힌, 그 턴이 가져간 파일을 `done`으로 옮기고 `failed`로 남긴다.
-- **중단.** 중단 요청은 대상 턴을 적어 넣는다. 완료와 중단 중 먼저 `state.json`에 적힌 쪽이 결과다. `cancel`은 CLI 프로세스가 끝난 것을 확인하고 실제 상태를 돌려준다(최대 10초). 중단하기 전에 쌓인 지시는 버리고 몇 개를 버렸는지 알린다.
+- **중단.** 중단 요청보다 이름이 앞선 지시가 모두 중단 대상이다. 돌고 있는 턴은 멈추고 시작 전인 지시는 버린다. 중단 뒤에 온 지시는 새 턴으로 돈다. 완료와 중단 중 먼저 `state.json`에 적힌 쪽이 결과다. `cancel`은 CLI 프로세스가 끝난 것을 확인하고 실제 상태를 돌려준다(최대 10초). 중단하기 전에 쌓인 지시는 버리고 몇 개를 버렸는지 알린다.
 - **띄우는 방법.** `detached`로 띄운다. 이 PC에서는 이렇게 띄운 프로세스가 부모의 Job Object에서 빠졌다. Claude 앱, ChatGPT 앱, 작업 스케줄러에서도 부모를 끄고 살아남는지 M6 첫 작업으로 확인한다. 안 되면 WMI(`Win32_Process.Create`)로 띄운다. 이 방식도 Job Object 밖에서 뜨는 것을 확인했다.
 
 ### 드라이버 인터페이스
@@ -85,7 +88,9 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 ```ts
 interface WorkerDriver {
   readonly provider: string;
-  check(): Promise<{ ok: true } | { ok: false; reason: string }>;
+  check(): Promise<{ ok: true; version: string } | { ok: false; reason: string }>;
+  checkMode(mode?: string): ModeCheck;
+  checkWorkspace(cwd: string): Promise<string | null>; // 시작하면 안 되는 이유
   runTurn(input: {
     job: JobRecord;
     prompt: string;
@@ -93,6 +98,8 @@ interface WorkerDriver {
     grants: Grants; // { folders: { path, access: "read" | "write" }[]; domains: string[] }
     signal: AbortSignal;
     onProgress(p: Progress): void;
+    onConversation(id: string): void; // 알게 되면 바로. 도중에 죽은 턴도 같은 대화로 잇는다
+    onRaw(line: string): void; // events.jsonl
   }): Promise<{
     outcome: "done" | "failed" | "cancelled";
     conversationId: string | null;
@@ -124,7 +131,7 @@ interface WorkerDriver {
   "toolPermission": "proceed-in-sandbox",
   "permissions": {
     "allow": ["read_file(<연 폴더>)", "write_file(<쓰기로 연 폴더>)", "read_url(<연 도메인>)"],
-    "deny": ["write_file(<cwd>/.agents)"]
+    "deny": ["write_file(<cwd>/.agents)", "write_file(<cwd>/_agents)", "write_file(<cwd>/.agent)", "write_file(<cwd>/_agent)"]
   }
 }
 ```
@@ -137,9 +144,19 @@ interface WorkerDriver {
 2. **도구 목록**: `rin` 에이전트 파일에 쓸 도구만 적는다. 파일 읽기·쓰기·찾기와 셸뿐이고, 웹 검색, 브라우저, MCP, 하위 에이전트는 없다. `init` 출력의 도구 목록은 제한을 반영하지 않으므로 확인에 쓰지 않는다.
 3. **훅**: 폴더 밖 파일 도구 요청을 이유와 함께 거절하고 작업 폴더에 거절 기록을 남긴다. 훅이 없으면 거절되는 순간 답변 없이 턴이 끝난다. 훅이 고장 나도 밖이 열리지는 않고 그 턴이 실패한다.
 
-`<cwd>/.agents`는 반드시 막는다. 린이 여기에 훅 파일을 쓰면 다음 턴에 그 명령이 샌드박스 밖에서 실행된다(실측). 금지 규칙은 폴더가 있을 때만 걸리므로, 턴을 시작하기 전에 폴더를 만들고 비어 있으면 끝난 뒤 지운다.
+#### 작업 폴더에 심긴 설정
 
-먼저 한 작업이 하위 폴더에 `.agents`를 만들어 두고 그 폴더가 다음 작업의 cwd가 되는 경우도 있다. 그래서 턴을 시작할 때 cwd부터 git 루트까지 `.agents`를 찾아, 커밋되지 않았거나 고쳐진 파일이 있으면 파일 이름을 알리고 시작하지 않는다. git 저장소가 아니면 `hooks.json`, `mcp_config.json`, `plugins`가 있을 때 시작하지 않는다.
+`agy`는 작업 폴더의 훅, MCP 서버, 플러그인을 턴을 시작할 때 읽어 샌드박스 밖에서 실행한다. 폴더 이름은 `.agents`, `_agents`, `.agent`, `_agent` 네 가지이고 cwd와 git 루트 양쪽에서 읽는다(실측). 두 겹으로 막는다.
+
+1. **턴 시작 전 검사.** cwd부터 가장 바깥의 git 루트까지 네 이름의 폴더를 본다. 그 안에 `skills`, `rules`, `workflows` 폴더와 `.md` 파일 말고 다른 것이 있으면 파일 이름을 알리고 시작하지 않는다. `assign`에서도 같은 검사로 바로 거절한다. git 저장소가 아니면 cwd만 본다. 턴이 도는 중에 생긴 훅은 읽지 않으므로(실측) 시작 전에 보면 충분하다.
+2. **쓰기 금지 규칙.** cwd의 네 폴더에 쓰지 못하게 한다. 규칙은 폴더가 있을 때만 걸리므로 턴 전에 만들고, 새로 만든 폴더는 비어 있으면 끝난 뒤 지운다.
+
+커밋된 파일도 예외로 두지 않는다. 처음 설계는 커밋된 파일을 믿었지만, 린은 하위 폴더에 git 저장소를 만들고 커밋까지 할 수 있었다(실측). 하위 폴더가 다음 작업의 cwd가 되면 심은 훅이 "커밋된 파일"로 보인다.
+
+같은 이유로 아래도 막는다.
+
+- cwd가 `%USERPROFILE%\.vocaloid-company`를 품거나 그 안에 있으면 거절한다. 린이 전용 설정과 실행 파일을 고칠 수 있게 된다.
+- 이 저장소 자체를 맡기면 서버가 실행하는 폴더(`dist`)와 `node_modules`에 쓰지 못한다. 실행기가 다음 턴에 샌드박스 밖에서 그 코드를 돌린다. 소스는 고칠 수 있고, 빌드와 패키지 설치는 다른 일꾼이 한다.
 
 ### 결과 판정
 
@@ -150,6 +167,8 @@ interface WorkerDriver {
 | `result`가 없거나 출력이 깨짐, `ERROR` | `failed` |
 | 중단 요청으로 끝남 | `cancelled` |
 
+- 사고 수준은 모델 이름의 끝부분이다(`gemini-4-neon-high`). `thinking`을 받으면 그 부분을 바꾼다. 기본 모델은 `gemini-4-neon-high`다.
+- 권한 모드는 `sandbox` 하나다. 생략하면 이것을 쓰고 다른 값은 거절한다.
 - 종료 코드로 판정하지 않는다. 거절로 끝난 턴도 0이다.
 - 린은 `needs_permission`을 쓰지 않는다. 막히면 기다리지 않고 할 수 있는 데까지 한다.
 - 중단은 `agy` 프로세스를 끄는 것으로 한다. `agy`가 띄운 명령도 함께 꺼졌다(실측).
@@ -179,7 +198,7 @@ interface WorkerDriver {
 - **서버가 직접 거르는 것은 하나다.** 드라이브 전체, 사용자 폴더 전체, 자격 증명이 있는 폴더(`.ssh`, `.aws`, `.codex`, `.claude`, `.gemini`, `.vocaloid-company`, 브라우저 프로필)를 열 때는 `confirmed_by_user: true`가 있어야 한다. 나머지 판단은 지휘자에게 맡긴다.
 - **누가 바꿨는지 추측하지 않는다.** 같은 폴더에서 여러 일꾼이나 하루가 함께 고칠 수 있어 git 상태만으로는 알 수 없다. `changes`는 린의 파일 도구가 고친 파일에 표시만 달고, `commit`은 담을 파일을 반드시 적게 한다.
 - **본 것만 커밋한다.** `commit`은 `changes`가 준 `snapshot`을 받는다. 그 뒤 HEAD나 고른 파일이 바뀌었으면 거절하고 다시 보게 한다. 하루가 미리 스테이징해 둔 다른 파일은 건드리지 않는다(`git commit --only`).
-- **git을 부를 때 저장소가 정한 프로그램을 돌리지 않는다.** 린이 고친 스크립트가 샌드박스 밖에서 실행될 수 있다. 모든 호출에 `core.hooksPath`(빈 폴더)와 `core.fsmonitor=false`를 주고, diff에는 `--no-ext-diff --no-textconv`를 준다. Git LFS 같은 필터는 하루의 git 설정에 등록된 것만 돈다. 린은 `.git/config`를 못 고치므로 그대로 둔다.
+- **git을 부를 때 저장소가 정한 프로그램을 돌리지 않는다.** 린이 고친 스크립트가 샌드박스 밖에서 실행될 수 있다. 모든 호출에 `core.hooksPath`(빈 폴더)와 `core.fsmonitor=false`를 주고, diff에는 `--no-ext-diff --no-textconv`를 준다. Git LFS 같은 필터는 하루의 git 설정에 등록된 것만 돈다. 린은 cwd에 이미 있는 `.git`은 못 고친다. 다만 하위 폴더에 새 저장소를 만들 수 있으므로(M6 실측) cwd가 그런 저장소인 경우는 M7에서 다시 본다.
 - 검사는 커밋 전에 린이나 다른 일꾼이 돌린다.
 - `changes`는 나중에 자동으로 실행될 수 있는 파일(`.agents`, `.claude`, `.codex`, `.vscode`, `.husky`, `.github`, `package.json`)이 바뀌었으면 따로 알린다.
 - git 저장소가 아닌 폴더에서는 `changes`와 `commit`이 이유를 알리고 거절한다.
@@ -219,6 +238,12 @@ interface WorkerDriver {
 | 도는 중 지시 | 첫 턴에는 안 들어가고 다음 턴에서 처리됨 |
 | `.agents/hooks.json` | 샌드박스 안 셸로 쓸 수 있었고, 그 훅은 샌드박스 밖에 파일을 씀. 금지 규칙을 걸면 쓰기 실패. 폴더가 없으면 규칙이 안 걸림 |
 | 한글과 공백이 있는 작업 폴더 | 파일 도구와 셸 모두 쓰기 성공 |
+| 훅을 읽는 폴더 이름 | `.agents`, `_agents`, `.agent`, `_agent`에 둔 훅이 모두 실행됨. `.gemini`와 cwd 아래 하위 폴더의 훅은 실행되지 않음. cwd가 하위 폴더면 git 루트의 것도 실행되고, git이 아니면 상위 폴더는 읽지 않음 |
+| 금지한 폴더 이름 바꾸기·지우기 | 둘 다 거부됨. 같은 폴더에서 린 둘이 돌다 하나가 먼저 끝나도 규칙 유지 |
+| 하위 폴더의 `git init`과 커밋 | 샌드박스 안에서 성공 |
+| 턴 도중에 생긴 훅 | 실행되지 않음 |
+| 밖을 가리키는 정션 | 파일 도구의 읽기·쓰기, 셸의 쓰기, 정션 만들기 모두 거부됨 |
+| 샌드박스 안 PowerShell | 작업 폴더에 `Microsoft\Windows\PowerShell\ModuleAnalysisCache`를 만듦. `PSModuleAnalysisCachePath`를 `%TEMP%`로 주면 안 만듦 |
 | 명명된 파이프 잠금 | 두 번째는 `EADDRINUSE`. 잡은 프로세스를 강제로 끄면 바로 다시 잡힘 |
 
 ## 11. 정해진 것과 남은 위험

@@ -82,6 +82,7 @@ describe("gather", () => {
         text: null,
         error,
         network: null,
+        refusals: null,
       });
 
       expect(await call("gather", { job_ids: [jobId] })).toMatchObject({
