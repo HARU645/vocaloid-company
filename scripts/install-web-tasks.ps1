@@ -14,11 +14,15 @@ $httpConfig = Join-Path $stateDir 'http.json'
 $tunnelConfig = Join-Path $stateDir 'cloudflared.yml'
 
 # conhost가 끝나도 그 안의 프로그램은 남을 수 있다(실측). 이 서버와 이 터널의 프로세스만 명령줄로 찾아 함께 끈다.
+# conhost는 넘겨받은 경로의 따옴표를 떼기도 하므로 따옴표 없이 찾는다.
 function Stop-WebTask($name, $exe, $path) {
     if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $name }
     Get-CimInstance Win32_Process -Filter "Name = '$exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.Contains("`"$path`"") } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($path) } |
+        ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+        }
 }
 
 if ($Remove) {
