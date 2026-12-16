@@ -54,8 +54,11 @@ export class AgyDriver implements WorkerDriver {
 
   async checkWorkspace(cwd: string): Promise<string | null> {
     // 전용 설정과 실행 파일을 고칠 수 있으면 다음 작업이 샌드박스 밖에서 실행된다.
-    const home = await realpath(this.companyHome).catch(() => this.companyHome);
-    if (isInside(cwd, home) || isInside(home, cwd)) {
+    // 짧은 이름(RUNNER~1)이나 링크로 적은 경로도 같은 폴더로 알아보게 둘 다 실제 경로로 비교한다.
+    const [home, folder] = (await Promise.all(
+      [this.companyHome, cwd].map((path) => realpath(path).catch(() => path)),
+    )) as [string, string];
+    if (isInside(folder, home) || isInside(home, folder)) {
       return `작업 폴더 "${cwd}"에 이 서버의 설정 폴더(${home})가 들어 있거나 그 안에 있습니다. 실제로 일할 프로젝트 폴더를 cwd로 주세요.`;
     }
     const found = await findExecutableConfig(cwd);

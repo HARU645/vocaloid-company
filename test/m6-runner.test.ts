@@ -131,9 +131,6 @@ describe("LocalEngine and runJob", () => {
   });
 
   it("shares running progress, claims and the final answer across server instances", async () => {
-    vi.useFakeTimers({
-      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "Date"],
-    });
     const id = await pausedTurn();
     expect(id).toMatch(/^vc-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/);
     const spawn = vi.fn();
@@ -150,14 +147,17 @@ describe("LocalEngine and runJob", () => {
     const names = (await store.inbox(id)).map(({ name }) => name);
     expect(names).toHaveLength(1);
     expect(await store.readState(id)).toMatchObject({ state: "running", taken: names });
-    await vi.advanceTimersByTimeAsync(3000);
-    await vi.waitFor(async () => {
-      expect(await store.readState(id)).toMatchObject({
-        state: "running",
-        conversationId: "conversation-1",
-        progress,
-      });
-    });
+    // 파일 재시도도 타이머를 쓰므로 시간을 멈추지 않는다. 진행 상황은 1초 안에 쓰인다.
+    await vi.waitFor(
+      async () => {
+        expect(await store.readState(id)).toMatchObject({
+          state: "running",
+          conversationId: "conversation-1",
+          progress,
+        });
+      },
+      { timeout: 4000 },
+    );
     expect(await other.status(id)).toMatchObject({
       state: "running",
       progress,
