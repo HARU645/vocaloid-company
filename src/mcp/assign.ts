@@ -14,7 +14,7 @@ export const networkInput = z
   })
   .optional()
   .describe(
-    "일꾼에게 열어 줄 인터넷. 생략하면 인터넷 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. v1에서 인터넷을 열 수 있는 공급자는 claude뿐이고 웹 읽기 도구로만 열린다",
+    "일꾼에게 열어 줄 인터넷. 생략하면 웹 읽기 도구 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. v1에서 인터넷을 열 수 있는 공급자는 claude뿐이고 웹 읽기 도구로만 열린다. 도메인을 열면 그 일꾼은 셸 명령을 쓸 수 없다",
   );
 
 export const assignItemShape = {

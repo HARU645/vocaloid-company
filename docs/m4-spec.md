@@ -1,6 +1,6 @@
 # M4 명세: 작업별 인터넷 권한과 절대 선
 
-2026-12-14 하루 확인. 2026-12-15 개정: 목록 밖 요청을 거절에서 "하루에게 묻기"로 바꿈(6.3, 6.5). 구현과 테스트는 이 문서를 기준으로 한다. 구현자와 테스트 작성자는 서로 다른 에이전트다. 테스트 작성자는 구현 코드를 보지 않고 이 문서만 보고 쓴다. 근거가 된 실측은 `docs/paseo-notes.md`의 "M4 실측"에 있다.
+2026-12-14 하루 확인. 2026-12-15 개정: 목록 밖 요청을 거절에서 "하루에게 묻기"로 바꿈(6.3, 6.5). 2026-12-16 개정: Claude의 셸은 도메인을 열지 않은 작업에서 허용하고, 허용 밖 요청은 자동 거절로 바꿈(6.3). 구현과 테스트는 이 문서를 기준으로 한다. 구현자와 테스트 작성자는 서로 다른 에이전트다. 테스트 작성자는 구현 코드를 보지 않고 이 문서만 보고 쓴다. 근거가 된 실측은 `docs/paseo-notes.md`의 "M4 실측"에 있다.
 
 ## 범위
 
@@ -15,7 +15,7 @@
 
 | 공급자 | 인터넷 | 파일 쓰기 | 셸 |
 | --- | --- | --- | --- |
-| `claude` | 지휘자가 준 도메인만 승인 없이, 웹 읽기 도구(`WebFetch`)로. 웹 검색과 다른 도메인은 하루에게 물음 | 됨 (`acceptEdits` 기준) | 하루에게 물음 (Windows에서 Claude 샌드박스가 동작하지 않아 셸 네트워크를 제한할 수 없음) |
+| `claude` | 지휘자가 준 도메인만 승인 없이, 웹 읽기 도구(`WebFetch`)로. 웹 검색과 다른 도메인은 거절 | 됨 (`acceptEdits` 기준) | 도메인을 열지 않은 작업은 됨(셸의 인터넷은 막지 못함). 도메인을 연 작업은 없음 |
 | `codex` | 샌드박스 안은 꺼짐. 도메인을 요청하면 거절 | 됨 (작업 폴더만) | 됨 (샌드박스 안, 네트워크 없음). 샌드박스 밖 실행은 하루에게 물음 |
 | `antigravity` | 거절 | 거절 | 거절 |
 
@@ -100,7 +100,7 @@ JobResult.network: NetworkGrant | null
 
 - `wait`와 `gather`는 이미 `engine.status` 또는 `engine.result`를 부르므로 그 값을 쓴다. 추가 호출을 만들지 않는다.
 - 도구 설명(description)에 "network.domains는 그 일꾼에게 열어 준 도메인이고, 빈 배열은 인터넷 꺼짐, null은 M4 이전 작업이라 기록 없음"을 적는다.
-- `assign`·`assign_many`·`assign_same`의 `network` 입력 설명에 "생략하면 인터넷 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. v1에서 인터넷을 열 수 있는 공급자는 claude뿐이고 웹 읽기 도구로만 열린다"를 적는다.
+- `assign`·`assign_many`·`assign_same`의 `network` 입력 설명에 "생략하면 웹 읽기 도구 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. v1에서 인터넷을 열 수 있는 공급자는 claude뿐이고 웹 읽기 도구로만 열린다. 도메인을 열면 그 일꾼은 셸 명령을 쓸 수 없다"를 적는다.
 
 ## 6. Paseo 어댑터
 
@@ -150,10 +150,10 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
 ```
 
 `claude`:
-- 항상 `toolPolicy: { preapproved: [], unmatched: "ask" }`.
-- 도메인이 있으면 `providerOptions`는 `{ settings: { permissions: { allow: [...] } } }`. `allow`는 도메인마다 `"WebFetch(domain:<도메인>)"`, 입력 순서대로. `deny`는 두지 않는다.
-- 도메인이 없으면 `providerOptions`는 `{}`.
-- 셸, 웹 검색, 목록 밖 도메인은 승인 요청이 되어 하루가 Paseo 앱에서 판단한다.
+- 항상 `toolPolicy.unmatched: "deny"`. `denyMessage`로 거절된 요청을 마지막 답변에 적게 한다.
+- 도메인이 있으면 `preapproved`는 `[]`, `providerOptions`는 `{ disallowedTools: ["Bash", "PowerShell", "Monitor"], settings: { permissions: { allow: [...] } } }`. `allow`는 도메인마다 `"WebFetch(domain:<도메인>)"`, 입력 순서대로.
+- 도메인이 없으면 `preapproved`는 `Bash`와 `PowerShell`(`kind: "tool"`), `providerOptions`는 `{}`.
+- 웹 검색과 목록 밖 도메인은 승인 요청 없이 거절된다.
 
 그 밖의 공급자는 `ok: false`(6.2와 같은 사유).
 

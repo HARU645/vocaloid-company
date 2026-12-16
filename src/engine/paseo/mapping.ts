@@ -20,7 +20,7 @@ export const WORKER_PROVIDERS: Readonly<Record<string, string>> = {
 };
 
 /**
- * 사람 대신 자동 판정이 권한 요청을 승인하는 모드. 목록 밖 요청은 하루가 Paseo 앱에서 직접 승인해야 하므로 쓰지 않는다.
+ * 사람 대신 자동 판정이 권한 요청을 승인하는 모드. 샌드박스 밖 실행은 하루가 Paseo 앱에서 직접 승인해야 하므로 쓰지 않는다.
  * Codex auto-review는 네트워크 권한 상승을 자동 승인했다 (2026-12-14 실측). Claude auto는 실측하지 않았지만 같은 성격이다.
  */
 const UNSUPERVISED_MODES: Readonly<Record<string, readonly string[]>> = {
@@ -194,14 +194,20 @@ export interface PaseoToolPolicy {
   denyMessage?: string;
 }
 
+/** Claude의 셸 도구. Windows에서는 Claude 샌드박스가 동작하지 않아 셸의 네트워크를 막을 수 없다. */
+const CLAUDE_SHELL_TOOLS = ["Bash", "PowerShell"] as const;
+
+const CLAUDE_DENY_MESSAGE =
+  "이 작업에 허용되지 않은 요청이라 자동으로 거절했습니다. 승인을 기다리지 말고 허용된 방법으로 계속하세요. 마지막 답변에 거절된 요청과 그 때문에 하지 못한 일을 적으세요.";
+
 export type NetworkPlan =
   | { ok: true; providerOptions: Record<string, unknown>; toolPolicy?: PaseoToolPolicy }
   | { ok: false; reason: string };
 
 /**
  * 공급자별 잠금 설정을 만든다. provider는 지휘자가 쓰는 이름이다.
- * 절대 선(웹 전체 접근 + 파일 쓰기를 함께 주지 않음)을 지킬 수단이 실측으로 확인된 조합만 ok로 돌린다.
- * 열어 준 것 밖의 요청은 막지 않고 사람의 승인으로 넘긴다. 지휘자는 승인할 수 없다.
+ * 절대 선(웹을 읽는 일꾼에게 셸을 주지 않음)을 지킬 수단이 실측으로 확인된 조합만 ok로 돌린다.
+ * Claude의 허용 밖 요청은 자동으로 거절하고, Codex의 샌드박스 밖 실행만 사람의 승인으로 넘긴다.
  */
 export function planWorker(provider: string, cwd: string, network: NetworkGrant): NetworkPlan {
   if (provider === "codex") {
@@ -225,13 +231,28 @@ export function planWorker(provider: string, cwd: string, network: NetworkGrant)
     };
   }
   if (provider === "claude") {
-    // 연 도메인만 미리 허락한다. 셸, 웹 검색, 목록 밖 도메인은 승인 요청이 되어 하루가 Paseo 앱에서 판단한다.
-    // Windows에서는 Claude 샌드박스가 동작하지 않아 셸의 네트워크를 도메인으로 제한할 수 없기 때문이다.
-    const allow = network.domains.map((domain) => `WebFetch(domain:${domain})`);
+    // 묻는 요청을 남기지 않는다. 물으면 셸 명령마다 Paseo 알림이 떴다 (2026-12-16 실측).
+    if (network.domains.length === 0) {
+      return {
+        ok: true,
+        providerOptions: {},
+        toolPolicy: {
+          preapproved: CLAUDE_SHELL_TOOLS.map((name) => ({ kind: "tool", name })),
+          unmatched: "deny",
+          denyMessage: CLAUDE_DENY_MESSAGE,
+        },
+      };
+    }
+    // 웹 페이지 속 지시문에 속은 일꾼이 PC에서 명령을 실행하지 못하게 셸을 도구 목록에서 뺀다.
     return {
       ok: true,
-      providerOptions: allow.length > 0 ? { settings: { permissions: { allow } } } : {},
-      toolPolicy: { preapproved: [], unmatched: "ask" },
+      providerOptions: {
+        disallowedTools: [...CLAUDE_SHELL_TOOLS, "Monitor"],
+        settings: {
+          permissions: { allow: network.domains.map((domain) => `WebFetch(domain:${domain})`) },
+        },
+      },
+      toolPolicy: { preapproved: [], unmatched: "deny", denyMessage: CLAUDE_DENY_MESSAGE },
     };
   }
   return { ok: false, reason: providerRefusal(provider) };

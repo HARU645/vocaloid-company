@@ -42,13 +42,13 @@ const FLOW =
 /** 앱이 연결할 때 한 번 읽는 서버 안내. ChatGPT는 앞 512자만으로 뜻이 통하게 쓰라고 안내한다. */
 export const SERVER_INSTRUCTIONS = `하루의 Windows PC에서 도는 코딩 에이전트(Codex, Claude Code)에게 일을 맡기는 서버다. PC의 파일·코드를 다루는 일, 여러 모델에게 함께 맡길 일, 오래 걸리는 일에 쓴다. PC가 필요 없는 짧은 일에는 쓰지 않는다. 순서: roles → assign 또는 assign_many → wait. 같은 리뷰를 여러 명에게 맡길 때는 assign_same → gather. wait와 gather는 한 번에 오래 기다리지 않으므로 still_running이 남으면 다시 부른다. needs_attention은 하루가 PC의 Paseo 앱에서 승인해야 진행된다.
 
-맡기기 전에 작업 폴더(cwd)의 절대 경로를 모르면 하루에게 묻는다. 일꾼은 이 대화를 보지 못하므로 필요한 맥락을 prompt에 모두 적는다. 인터넷은 기본으로 꺼져 있고 network.domains로 작업마다 연다. 작업 ID는 다음 대화에서도 쓸 수 있으므로 일이 남은 채 답변을 끝낼 때는 ID를 함께 적는다.`;
+맡기기 전에 작업 폴더(cwd)의 절대 경로를 모르면 하루에게 묻는다. 일꾼은 이 대화를 보지 못하므로 필요한 맥락을 prompt에 모두 적는다. 웹 읽기는 기본으로 꺼져 있고 network.domains로 작업마다 연다. 도메인을 연 일꾼은 셸 명령을 쓸 수 없으므로, 웹 조사와 명령 실행이 모두 필요하면 두 작업으로 나눈다. 일꾼의 답변에 거절된 요청이 적혀 있으면 하루에게 알리거나 나눠서 다시 맡긴다. 작업 ID는 다음 대화에서도 쓸 수 있으므로 일이 남은 채 답변을 끝낼 때는 ID를 함께 적는다.`;
 
 const { role, provider, model, thinking, mode, title } = assignItemShape;
 const sameWorkerSchema = z.object({ role, provider, model, thinking, mode });
 
 const NETWORK_OUTPUT =
-  "network.domains는 맡길 때 미리 열어 준 도메인이고(그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않음), 빈 배열은 미리 연 도메인 없음, null은 M4 이전 작업이라 기록 없음이다.";
+  "network.domains는 맡길 때 미리 열어 준 도메인이고(그 뒤 하루가 Paseo 앱에서 개별 승인한 접근은 들어가지 않음), 빈 배열은 미리 연 도메인 없음(claude는 이때 셸로 인터넷에 나갈 수 있고 그 접근은 기록되지 않음), null은 M4 이전 작업이라 기록 없음이다.";
 
 const jobIdInput = z.object({
   job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),
