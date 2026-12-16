@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. 현재 M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 구현하고 실제 동작을 확인했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+엔진은 [Paseo](https://github.com/getpaseo/paseo) 데몬을 쓴다. M4(작업별 인터넷 권한, 일꾼 전용 공급자)까지 실제 동작을 확인했다. M5(ChatGPT 연결)는 구현했고 ChatGPT 앱에서의 확인이 남았다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -25,6 +25,41 @@ Paseo 앱이 켜져 있어야 한다. 데몬 주소가 기본값(`ws://127.0.0.1
 npm run build
 claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-company/dist/main.js
 ```
+
+## ChatGPT에 붙이기 (OpenAI Secure MCP Tunnel)
+
+`tunnel-client`가 PC에서 OpenAI로 나가는 연결을 열고 이 서버를 실행한다. 공개 주소나 포트 개방은 필요 없다. ChatGPT에서 쓰는 동안 PC, Paseo 앱, 터널이 모두 켜져 있어야 한다.
+
+처음 한 번:
+
+1. [Platform 터널 설정](https://platform.openai.com/settings/organization/tunnels)에서 터널을 만들고 ChatGPT에서 쓰는 작업 공간을 연결한다. `tunnel_`로 시작하는 ID를 복사한다. 다른 사람이 있는 작업 공간에는 연결하지 않는다. 연결된 사람은 이 PC에 일을 맡길 수 있다.
+2. `tunnel-client.exe`가 없으면 [공식 배포](https://github.com/openai/tunnel-client/releases/latest)에서 받는다.
+3. 빌드하고 터널 ID를 저장한다.
+
+   ```powershell
+   npm run build
+   .\scripts\chatgpt-tunnel.ps1 -Setup -TunnelId <터널 ID> -ClientPath <tunnel-client.exe 경로>
+   ```
+
+4. 터널용 API 키(권한: Tunnels Read + Use)를 Windows 자격 증명 관리자에 저장한다. 이미 저장한 터널 키를 같이 쓰려면 이 단계 대신 3번에 `-KeyName <자격 증명 이름>`을 붙인다.
+
+   ```powershell
+   .\scripts\chatgpt-tunnel.ps1 -SaveKey
+   ```
+
+5. 터널을 켠다. 쓰는 동안 창을 닫지 않는다.
+
+   ```powershell
+   .\scripts\chatgpt-tunnel.ps1
+   ```
+
+6. [ChatGPT Plugins](https://chatgpt.com/plugins)에서 더하기 버튼 → **Add custom MCP server** → Connection은 **Tunnel**, 인증은 **No authentication**으로 만들고 설치한다. 새 대화에서 `@`로 고른다.
+
+그다음부터는 5번만 한다. `-Status`는 OpenAI에 실제로 연결됐는지 알려 주고, `-Stop`은 터널을 끈다. 서버를 다시 빌드하면 터널을 껐다 켜고, 도구 설명이 바뀌었으면 ChatGPT Plugins에서 **Refresh**를 누른다.
+
+맡기기, 지시 덧붙이기, 중단은 ChatGPT가 확인을 받는다. 확인 창의 "이 대화에서 기억"을 켜면 그 대화에서는 묻지 않고 PC에 일을 맡긴다.
+
+## 도구
 
 도구는 열 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다.
 

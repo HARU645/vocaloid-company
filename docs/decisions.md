@@ -2,6 +2,16 @@
 
 새 결정은 위에 추가한다. 형식: 날짜, 결정, 이유.
 
+## 2026-12-16 (M5)
+
+- **ChatGPT는 OpenAI Secure MCP Tunnel로 붙인다. 원격 HTTPS 서버와 OAuth는 만들지 않는다.** `tunnel-client`가 PC에서 OpenAI로 나가는 연결을 열고 기존 stdio 서버(`dist/main.js`)를 그대로 실행한다. 공개 주소와 인증 코드가 생기지 않는다. 하루의 Houdini·Maya MCP가 이미 이 방식으로 ChatGPT에 붙어 있다. codex-relay는 로컬 Codex 설정으로 붙는 stdio 서버라 ChatGPT 웹 연결에 재사용할 부분이 없다. 마일스톤 문서의 streamable HTTP 항목은 이 결정으로 대체한다.
+- **터널에는 앱 인증을 두지 않는다("No authentication").** 터널은 하루의 OpenAI 조직·작업 공간에 연결된 사람만 쓸 수 있다. 터널을 다른 작업 공간에 연결하면 그 사람들도 PC에 일을 맡길 수 있으므로 연결하지 않는다.
+- **쓰기 도구의 확인은 ChatGPT에 맡긴다.** ChatGPT는 `readOnlyHint`가 없는 도구를 쓰기로 보고 확인을 받는다. 읽기 도구(`roles`, `wait`, `gather`, `status`, `result`)에는 이미 `readOnlyHint`가 있어 도구 정의는 바꾸지 않았다.
+- **서버 안내문(`instructions`)을 추가했다.** 언제 쓰는지, 도구 순서, 일꾼이 대화를 보지 못한다는 점을 담는다. OpenAI 문서가 앞 512자만으로 뜻이 통하게 쓰라고 한다.
+- **`wait`·`gather`의 상한 45초는 그대로 둔다.** 터널의 요청 제한은 대기열 시간을 포함해 120초다(OpenAI 문서). ChatGPT 앱 자체의 제한은 실측하지 않았다.
+- **연결 확인은 `ready`가 아니라 마지막 폴링 성공 시각으로 한다.** tunnel-client 0.0.18은 가짜 키와 가짜 터널 ID로도 `ready`, `healthy`를 true로 보고했다(실측). `/metrics`의 `commands_poll_last_successful_timestamp_seconds`는 가짜 터널에서 0으로 남고, 폴링에 응답하는 가짜 서버에서는 갱신됐다.
+- **키는 Windows 자격 증명 관리자에, 터널 ID는 `%USERPROFILE%\.vocaloid-company\tunnel\`에 둔다.** 저장소에는 둘 다 넣지 않는다.
+
 ## 2026-12-15 (M4 개정)
 
 - **열어 준 것 밖의 요청은 거절하지 않고 하루에게 묻는다.** 하루의 지적: Paseo도 오케스트레이터가 일을 맡기는데 이렇게까지 막아야 하나. Paseo는 하위 에이전트의 권한 요청을 사람에게 보내서 막는다. 같은 방식으로 Claude의 셸·웹 검색·목록 밖 도메인, Codex의 샌드박스 밖 실행을 승인 요청(`needs_permission`)으로 바꿨다. 지휘자에게는 승인 도구가 없으므로 "지휘자가 요청해도 서버가 거절한다"는 절대 선은 그대로다. 이로써 Claude 일꾼도 하루가 승인하면 셸을 쓸 수 있다. 대가로 하루가 자리에 없으면 그 일은 승인 대기로 멈춘다.
