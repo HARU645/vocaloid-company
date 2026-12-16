@@ -4,6 +4,7 @@ import { resolveCompanyHome } from "../engine/local/job-store.js";
 import type { Engine } from "../engine/types.js";
 import { createGitRunner } from "../git/run-git.js";
 import { SnapshotStore } from "../git/snapshots.js";
+import { NoticeStore } from "../notices.js";
 import { resolveRolesDir } from "../roles/roles.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { registerApproveTools } from "./tools/approve.js";
@@ -16,7 +17,7 @@ import { registerWaitTools } from "./tools/wait.js";
 import { DEFAULT_WAIT_POLL_MS, realClock, resolveWaitMaxSeconds, type WaitClock } from "./wait.js";
 
 export const SERVER_NAME = "vocaloid-company";
-export const SERVER_VERSION = "0.7.0";
+export const SERVER_VERSION = "0.8.0";
 
 export interface ServerOptions {
   /** 역할 파일 폴더. 생략하면 VOCALOID_ROLES_DIR, 그것도 없으면 홈 폴더의 .vocaloid-company/roles */
@@ -26,7 +27,7 @@ export interface ServerOptions {
   waitPollMs?: number;
   /** 테스트에서 시간을 가짜로 흘리기 위한 자리 */
   clock?: WaitClock;
-  /** snapshot과 빈 훅 폴더를 둘 곳. 생략하면 VOCALOID_HOME, 그것도 없으면 홈 폴더의 .vocaloid-company */
+  /** snapshot, 빈 훅 폴더, 업데이트 알림을 둘 곳. 생략하면 VOCALOID_HOME, 그것도 없으면 홈 폴더의 .vocaloid-company */
   companyHome?: string;
   /** push에 허용할 방식. 생략하면 https와 ssh */
   pushProtocols?: readonly string[];
@@ -45,6 +46,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
       ...(options.pushProtocols !== undefined ? { protocols: options.pushProtocols } : {}),
     }),
     snapshots: new SnapshotStore(companyHome),
+    notices: new NoticeStore(companyHome),
   };
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },

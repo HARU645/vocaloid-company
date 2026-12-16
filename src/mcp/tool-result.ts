@@ -1,5 +1,6 @@
 // 도구 응답 모양과 오류 변환. 모든 도구가 같은 형식으로 답하게 한다.
 import { EngineError } from "../engine/types.js";
+import type { NoticeStore } from "../notices.js";
 
 export type ToolErrorCode =
   | "invalid_input"
@@ -54,4 +55,10 @@ export async function run(fn: () => Promise<Record<string, unknown>>): Promise<T
       isError: true,
     };
   }
+}
+
+/** 알릴 것이 있을 때만 응답에 붙인다. */
+export async function noticesField(store: NoticeStore): Promise<{ notices?: string[] }> {
+  const notices = await store.list();
+  return notices.length > 0 ? { notices } : {};
 }

@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { Engine } from "../../engine/types.js";
 import type { RunGit } from "../../git/run-git.js";
 import type { SnapshotStore } from "../../git/snapshots.js";
+import type { NoticeStore } from "../../notices.js";
 import type { WaitClock } from "../wait.js";
 
 export interface ToolContext {
@@ -13,6 +14,7 @@ export interface ToolContext {
   clock: WaitClock;
   git: RunGit;
   snapshots: SnapshotStore;
+  notices: NoticeStore;
 }
 
 export type RegisterTools = (server: McpServer, context: ToolContext) => void;

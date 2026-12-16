@@ -1,7 +1,7 @@
 // 린(Gemini) 드라이버. 전용 agy를 턴마다 새로 띄운다.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { isInside } from "../../../paths.js";
 import type { Grants, ModeCheck } from "../../types.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
-import { JobStore, readJson } from "../job-store.js";
+import { JobStore } from "../job-store.js";
 import { isLocked } from "../lock.js";
 import {
   AgyOutput,
@@ -20,6 +20,7 @@ import {
   promptLine,
   resolveModel,
 } from "./protocol.js";
+import { AgyVersions } from "./versions.js";
 import { prepareWorkerHome } from "./worker-home.js";
 import { findExecutableConfig, findGitDirs, holdConfigDirs } from "./workspace.js";
 
@@ -30,20 +31,28 @@ export const SANDBOX_MODE = "sandbox";
 export class AgyDriver implements WorkerDriver {
   readonly provider = GEMINI_PROVIDER;
   private readonly store: JobStore;
-  private readonly clisDir: string;
+  private readonly versions: AgyVersions;
 
   constructor(private readonly companyHome: string) {
     this.store = new JobStore(companyHome);
-    this.clisDir = join(companyHome, "clis", "agy");
+    this.versions = new AgyVersions(companyHome);
   }
 
   async check(): Promise<{ ok: true; version: string } | { ok: false; reason: string }> {
-    const version = await this.currentVersion();
-    if (version !== null && (await isFile(this.exePath(version)))) return { ok: true, version };
-    return {
-      ok: false,
-      reason: `린이 쓸 전용 agy가 ${this.clisDir}에 없습니다. PC의 저장소에서 npm run install:agy를 실행하세요.`,
-    };
+    const current = await this.versions.current();
+    if (current === null) {
+      return {
+        ok: false,
+        reason: `린이 쓸 전용 agy가 ${this.versions.dir}에 없습니다. PC의 저장소에서 npm run install:agy를 실행하세요.`,
+      };
+    }
+    if (current.blocked !== undefined) {
+      return {
+        ok: false,
+        reason: `agy ${current.version}의 격리가 시험에서 풀려 린을 멈췄습니다(${current.blocked}). 이 일은 다른 공급자에게 맡기고 하루에게 알리세요.`,
+      };
+    }
+    return { ok: true, version: current.version };
   }
 
   checkMode(mode?: string): ModeCheck {
@@ -190,31 +199,16 @@ export class AgyDriver implements WorkerDriver {
     }
   }
 
-  private exePath(version: string): string {
-    return join(this.clisDir, version, "agy.exe");
-  }
-
-  private async currentVersion(): Promise<string | null> {
-    const file = join(this.clisDir, "current.json");
-    const current = await readJson<{ version?: unknown }>(file).catch(() => null);
-    const version = current?.version;
-    return typeof version === "string" && /^[\w.-]+$/.test(version) ? version : null;
-  }
-
   /** 작업은 맡길 때의 버전으로 끝까지 돈다. 그 버전이 지워졌으면 지금 버전을 쓴다. */
   private async exeFor(
     version: string | null,
   ): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
-    if (version !== null && (await isFile(this.exePath(version)))) {
-      return { ok: true, path: this.exePath(version) };
+    if (version !== null && (await this.versions.has(version))) {
+      return { ok: true, path: this.versions.exePath(version) };
     }
     const current = await this.check();
-    return current.ok ? { ok: true, path: this.exePath(current.version) } : current;
+    return current.ok ? { ok: true, path: this.versions.exePath(current.version) } : current;
   }
-}
-
-async function isFile(path: string): Promise<boolean> {
-  return (await stat(path).catch(() => null))?.isFile() ?? false;
 }
 
 /** 쓸 수 있는 폴더 안에서도 고치면 안 되는 곳. 고칠 수 있으면 나중에 샌드박스 밖에서 실행된다. */
