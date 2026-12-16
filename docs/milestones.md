@@ -43,7 +43,7 @@
 
 ## M5. ChatGPT 앱 연결
 
-- OpenAI Secure MCP Tunnel로 기존 stdio 서버를 붙인다. (처음 계획은 streamable HTTP와 OAuth였다. 바꾼 이유는 `docs/decisions.md`의 M5 절.)
+- ChatGPT 데스크톱 앱에는 기존 stdio 서버를 로컬로 등록한다. 웹에서 쓸 때는 OpenAI Secure MCP Tunnel로 붙인다. (처음 계획은 streamable HTTP와 OAuth였다. 바꾼 이유는 `docs/decisions.md`의 M5 절.)
 - 기존 relay를 ChatGPT에 붙인 방식을 확인하고 재사용할 수 있는지 본다.
 - 쓰기 도구는 ChatGPT가 매번 확인을 받는다. 읽기 전용 도구에는 `readOnlyHint`를 단다.
 - 완료 기준: ChatGPT 앱에서 M2·M3 흐름이 된다.

@@ -26,7 +26,20 @@ npm run build
 claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-company/dist/main.js
 ```
 
-## ChatGPT에 붙이기 (OpenAI Secure MCP Tunnel)
+## ChatGPT 데스크톱 앱에 붙이기 (로컬 stdio)
+
+ChatGPT 데스크톱 앱은 `~/.codex/config.toml`에 등록된 로컬 MCP 서버를 직접 실행한다. 터널과 키는 필요 없다. 빌드한 뒤 한 번 등록하고 앱을 다시 시작한다.
+
+```powershell
+npm run build
+codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/claude_code_project/vocaloid-company/dist/main.js
+```
+
+앱의 **Settings → MCP servers → Add server → STDIO**에서 같은 명령을 넣어도 된다. 입력창에 `/mcp`를 치면 연결된 서버가 보인다. 도구 호출 제한은 기본 60초이고 `wait`·`gather`는 최대 45초라 그대로 쓴다.
+
+## ChatGPT 웹에 붙이기 (선택, OpenAI Secure MCP Tunnel)
+
+ChatGPT 웹은 로컬 설정을 읽지 않는다. 웹에서도 쓰려면 터널을 쓴다.
 
 `tunnel-client`가 PC에서 OpenAI로 나가는 연결을 열고 이 서버를 실행한다. 공개 주소나 포트 개방은 필요 없다. ChatGPT에서 쓰는 동안 PC, Paseo 앱, 터널이 모두 켜져 있어야 한다.
 

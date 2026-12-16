@@ -4,6 +4,7 @@
 
 ## 2026-12-16 (M5)
 
+- **기본 연결은 ChatGPT 데스크톱 앱의 로컬 stdio 등록이다. 터널은 웹용 선택 경로로 남긴다.** Chat과 Work가 합쳐진 뒤 로컬 MCP가 바로 된다고 하루가 알려 줬다. 공식 문서도 데스크톱 앱이 `~/.codex/config.toml`의 stdio 서버를 쓴다고 적고, 웹은 이 설정을 읽지 않는다고 적는다. 로컬 등록은 터널 ID, 키, 상주 프로그램이 필요 없다. 이 서버로는 앱에서 아직 확인하지 않았다. openai/codex#38162에는 설정 화면에는 보이지만 대화에는 도구가 나오지 않는다는 제보가 열려 있다(2026-12-13까지 재현 글). 아래 터널 항목은 웹 경로에만 해당한다.
 - **ChatGPT는 OpenAI Secure MCP Tunnel로 붙인다. 원격 HTTPS 서버와 OAuth는 만들지 않는다.** `tunnel-client`가 PC에서 OpenAI로 나가는 연결을 열고 기존 stdio 서버(`dist/main.js`)를 그대로 실행한다. 공개 주소와 인증 코드가 생기지 않는다. 하루의 Houdini·Maya MCP가 이미 이 방식으로 ChatGPT에 붙어 있다. codex-relay는 로컬 Codex 설정으로 붙는 stdio 서버라 ChatGPT 웹 연결에 재사용할 부분이 없다. 마일스톤 문서의 streamable HTTP 항목은 이 결정으로 대체한다.
 - **터널에는 앱 인증을 두지 않는다("No authentication").** 터널은 하루의 OpenAI 조직·작업 공간에 연결된 사람만 쓸 수 있다. 터널을 다른 작업 공간에 연결하면 그 사람들도 PC에 일을 맡길 수 있으므로 연결하지 않는다.
 - **쓰기 도구의 확인은 ChatGPT에 맡긴다.** ChatGPT는 `readOnlyHint`가 없는 도구를 쓰기로 보고 확인을 받는다. 읽기 도구(`roles`, `wait`, `gather`, `status`, `result`)에는 이미 `readOnlyHint`가 있어 도구 정의는 바꾸지 않았다.
