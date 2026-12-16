@@ -62,21 +62,30 @@ describe("planWorker", () => {
   function claudePlan(network: NetworkGrant) {
     const plan = planWorker("claude", cwd, network);
     if (!plan.ok) throw new Error(plan.reason);
-    expect(plan.toolPolicy).toEqual({ preapproved: [], unmatched: "ask" });
-    return plan.providerOptions;
+    // 묻는 요청이 하나라도 남으면 Paseo 승인 알림이 다시 뜬다.
+    expect(plan.toolPolicy?.unmatched).toBe("deny");
+    expect(plan.toolPolicy?.denyMessage).toMatch(/마지막 답변/);
+    return plan;
   }
 
-  it("6.3절: claude는 인터넷을 끄면 아무것도 미리 허락하지 않는다", () => {
-    expect(claudePlan(offline)).toEqual({});
+  it("6.3절: claude는 도메인을 열지 않으면 셸만 미리 허락한다", () => {
+    const plan = claudePlan(offline);
+    expect(plan.providerOptions).toEqual({});
+    expect(plan.toolPolicy?.preapproved).toEqual([
+      { kind: "tool", name: "Bash" },
+      { kind: "tool", name: "PowerShell" },
+    ]);
   });
 
-  it("6.3절: claude는 도메인 순서대로 WebFetch만 미리 허락하고 deny를 두지 않는다", () => {
-    const options = claudePlan(online);
-    expect(options).toEqual({
+  it("6.3절: claude는 도메인을 열면 순서대로 WebFetch만 허락하고 셸을 뺀다", () => {
+    const plan = claudePlan(online);
+    expect(plan.providerOptions).toEqual({
+      disallowedTools: ["Bash", "PowerShell", "Monitor"],
       settings: {
         permissions: { allow: ["WebFetch(domain:docs.python.org)", "WebFetch(domain:a.com)"] },
       },
     });
+    expect(plan.toolPolicy?.preapproved).toEqual([]);
   });
 
   it.each(["antigravity", "unknown"])("6.2·6.3절: 인터넷이 꺼져도 %s는 거절한다", (provider) => {
