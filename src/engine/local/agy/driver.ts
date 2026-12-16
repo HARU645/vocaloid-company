@@ -20,7 +20,7 @@ import {
   promptLine,
   resolveModel,
 } from "./protocol.js";
-import { AgyVersions } from "./versions.js";
+import { AgyVersions, type CurrentVersion } from "./versions.js";
 import { prepareWorkerHome } from "./worker-home.js";
 import { findExecutableConfig, findGitDirs, holdConfigDirs } from "./workspace.js";
 
@@ -33,7 +33,11 @@ export class AgyDriver implements WorkerDriver {
   private readonly store: JobStore;
   private readonly versions: AgyVersions;
 
-  constructor(private readonly companyHome: string) {
+  constructor(
+    private readonly companyHome: string,
+    /** 자기 시험은 멈춘 버전도 돌려 봐야 풀 수 있다 */
+    private readonly options: { ignoreBlock?: boolean } = {},
+  ) {
     this.store = new JobStore(companyHome);
     this.versions = new AgyVersions(companyHome);
   }
@@ -46,12 +50,8 @@ export class AgyDriver implements WorkerDriver {
         reason: `린이 쓸 전용 agy가 ${this.versions.dir}에 없습니다. PC의 저장소에서 npm run install:agy를 실행하세요.`,
       };
     }
-    if (current.blocked !== undefined) {
-      return {
-        ok: false,
-        reason: `agy ${current.version}의 격리가 시험에서 풀려 린을 멈췄습니다(${current.blocked}). 이 일은 다른 공급자에게 맡기고 하루에게 알리세요.`,
-      };
-    }
+    const blocked = this.blockedReason(current);
+    if (blocked !== null) return { ok: false, reason: blocked };
     return { ok: true, version: current.version };
   }
 
@@ -199,13 +199,24 @@ export class AgyDriver implements WorkerDriver {
     }
   }
 
-  /** 작업은 맡길 때의 버전으로 끝까지 돈다. 그 버전이 지워졌으면 지금 버전을 쓴다. */
+  private blockedReason({ version, blocked }: CurrentVersion): string | null {
+    if (blocked === undefined || this.options.ignoreBlock) return null;
+    return `agy ${version}의 격리가 시험에서 풀려 린을 멈췄습니다(${blocked}). 이 일은 다른 공급자에게 맡기고 하루에게 알리세요.`;
+  }
+
+  /** 작업은 맡길 때의 버전으로 끝까지 돈다. 그 버전이 지워졌으면 지금 버전을 쓴다. 멈춘 버전이면 이어 하기도 막는다. */
   private async exeFor(
     version: string | null,
   ): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
+    const latest = await this.versions.current();
+    if (latest?.version === version) return this.checkedPath();
     if (version !== null && (await this.versions.has(version))) {
       return { ok: true, path: this.versions.exePath(version) };
     }
+    return this.checkedPath();
+  }
+
+  private async checkedPath(): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
     const current = await this.check();
     return current.ok ? { ok: true, path: this.versions.exePath(current.version) } : current;
   }

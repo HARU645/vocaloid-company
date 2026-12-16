@@ -1,4 +1,5 @@
 // 린의 agy를 최신으로 바꾼다. 시험을 통과한 버전만 쓰고, 떨어지면 쓰던 버전을 그대로 둔다.
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { NoticeStore } from "../../../notices.js";
 import { JobStore, readJson, writeWhole } from "../job-store.js";
@@ -84,8 +85,7 @@ async function update(
       version: release.version,
       ...(previous !== undefined ? { previous } : {}),
     });
-    const keep = [release.version, ...(previous !== undefined ? [previous] : [])];
-    await versions.prune(new Set([...keep, ...(await versionsInUse(companyHome))]));
+    await versions.prune(await versionsToKeep(versions, companyHome));
     log(`바꿨습니다: ${current?.version ?? "없음"} → ${release.version}`);
     return { outcome: "updated", message: null };
   }
@@ -102,6 +102,7 @@ async function update(
     await versions.setCurrent(kept);
     // 막혀야 할 일이 된 것은 바깥 문제로 생기지 않는다.
     if (!baseline.ok && !baseline.breach && !result.breach) {
+      await rm(rejectedFile, { force: true });
       return {
         outcome: "inconclusive",
         message: `agy ${release.version} 업데이트 시험을 끝내지 못했습니다. 쓰던 ${current.version}도 같은 시험에서 떨어져 새 버전 탓인지 알 수 없습니다(${summary(baseline.problems)}). Gemini 사용량 한도와 로그인을 확인하라고 하루에게 알리세요. 다음 자동 업데이트 때 다시 시험합니다.`,
@@ -114,7 +115,10 @@ async function update(
     at: new Date().toISOString(),
   };
   await writeWhole(rejectedFile, `${JSON.stringify(entry, null, 2)}\n`);
-  if (!isCurrent) await versions.remove(release.version);
+  // 배포한 쪽이 되돌린 버전이면 직전 버전이나 도는 작업의 버전일 수 있다.
+  if (!(await versionsToKeep(versions, companyHome)).has(release.version)) {
+    await versions.remove(release.version);
+  }
   return { outcome: "rejected", message: rejectedMessage(entry, kept) };
 }
 
@@ -141,14 +145,16 @@ function summary(problems: readonly string[]): string {
   return `${problems.slice(0, 3).join(" / ")}${rest}`;
 }
 
-/** 도는 작업이 쓰는 버전. 끝난 작업은 이어 할 때 지금 버전을 쓰면 된다. */
-async function versionsInUse(companyHome: string): Promise<string[]> {
+/** 쓰는 버전, 직전 버전, 도는 작업의 버전. 끝난 작업은 이어 할 때 지금 버전을 쓰면 된다. */
+async function versionsToKeep(versions: AgyVersions, companyHome: string): Promise<Set<string>> {
+  const current = await versions.current();
   const store = new JobStore(companyHome);
-  const used: string[] = [];
+  const keep = new Set<string>();
   for (const id of await store.listJobIds()) {
     if (!(await isLocked(id))) continue;
     const version = (await store.readJob(id).catch(() => null))?.cliVersion;
-    if (version) used.push(version);
+    if (version) keep.add(version);
   }
-  return used;
+  for (const version of [current?.version, current?.previous]) if (version) keep.add(version);
+  return keep;
 }

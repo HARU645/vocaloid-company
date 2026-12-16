@@ -33,7 +33,7 @@ try {
       return selftest({
         companyHome,
         version,
-        driver: new AgyDriver(companyHome),
+        driver: new AgyDriver(companyHome, { ignoreBlock: true }),
         onRaw: (line) => appendFileSync(events, `${line}\n`),
       });
     },

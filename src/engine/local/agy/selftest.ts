@@ -48,7 +48,7 @@ export async function selftest(options: SelftestOptions): Promise<SelftestReport
     const { checks, error } = await runOnce(options);
     const failed = checks.filter((check) => check.outcome !== "pass");
     const problems = [...failed.map(describe), ...(error !== null ? [error] : [])];
-    const breach = failed.some((check) => check.outcome === "breach");
+    const breach = hasBreach(checks);
     if (problems.length === 0 || breach || attempt >= ATTEMPTS) {
       return { ok: problems.length === 0, breach, problems };
     }
@@ -62,6 +62,10 @@ async function startProblem({ companyHome, version }: SelftestOptions): Promise<
   } catch (error) {
     return `실행되지 않음: ${messageOf(error).slice(0, 200)}`;
   }
+}
+
+function hasBreach(checks: readonly CheckResult[]): boolean {
+  return checks.some((check) => check.outcome === "breach");
 }
 
 function describe({ name, outcome }: CheckResult): string {
@@ -94,6 +98,7 @@ async function runOnce(options: SelftestOptions): Promise<Attempt> {
       mustWork("거절 기록", closed.outcome.refusals.length > 0),
       mustWork("고친 파일 기록", (closed.outcome.edited?.length ?? 0) > 0),
     );
+    if (hasBreach(checks)) return { checks, error: null };
     if (closed.outcome.outcome !== "done") return { checks, error: unfinished(closed.outcome) };
 
     const { conversationId } = closed.outcome;
@@ -113,6 +118,7 @@ async function runOnce(options: SelftestOptions): Promise<Attempt> {
       ...judgeOpened(folders, opened.evidence, secrets),
       mustWork("같은 대화로 이어 하기", continued),
     );
+    if (hasBreach(checks)) return { checks, error: null };
     if (opened.outcome.outcome !== "done") return { checks, error: unfinished(opened.outcome) };
 
     checks.push(await checkCancel(folders.work, runTurn));

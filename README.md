@@ -6,7 +6,7 @@ Claude 앱과 ChatGPT 앱에서 부르는 MCP 서버. 대화 중인 Claude나 GP
 - 서로 다른 일을 동시에, 또는 같은 일을 여러 명에게
 - 작업마다 열 인터넷 도메인을 지정
 
-Codex와 Claude는 [Paseo](https://github.com/getpaseo/paseo) 데몬으로, 린은 자체 엔진으로 돌린다. 현재 M7(권한 열어 주기, 변경 보기, 커밋)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
+Codex와 Claude는 [Paseo](https://github.com/getpaseo/paseo) 데몬으로, 린은 자체 엔진으로 돌린다. 현재 M8(린의 CLI 자동 업데이트)까지 구현했다. 계획은 [docs/milestones.md](docs/milestones.md), 방향은 [docs/intent.md](docs/intent.md).
 
 ## 개발
 
@@ -225,6 +225,20 @@ Antigravity CLI(`agy`)를 설치하고 한 번 로그인한 PC에서 아래를 �
 ```powershell
 npm run install:agy
 ```
+
+그다음 하루 한 번 자동 업데이트를 등록한다. 매일 06:00에 돌고, PC가 꺼져 있었으면 켠 뒤에 돈다.
+
+```powershell
+npm run build
+.\scripts\install-update-task.ps1
+```
+
+- 새 버전이 나오면 받아서 격리, 이어 하기, 중단을 진짜로 시험하고(약 5분, Gemini 사용량을 조금 씀) 통과했을 때만 바꾼다. 도는 작업은 시작할 때의 버전으로 끝까지 돈다.
+- 떨어지면 쓰던 버전을 그대로 쓰고, 지휘자가 `roles`나 `assign`을 부를 때 `notices`로 알려 준다.
+- 바로 돌리려면 `npm run update:agy`, 드라이버를 고친 뒤 떨어진 버전을 다시 시험하려면 `npm run update:agy -- --retry`를 쓴다.
+- 기록은 `%USERPROFILE%\.vocaloid-company\logs\update.log`, 마지막 시험의 원문은 같은 폴더의 `selftest-agy-<버전>.jsonl`에 있다. 등록을 지우려면 스크립트에 `-Remove`를 붙인다.
+
+쓰는 법과 제한:
 
 - 역할이나 `assign`의 `provider`에 `gemini`를 쓴다. 모델을 생략하면 `gemini-4-neon-high`이고, `thinking`(low, medium, high, xhigh)을 주면 그 수준으로 바꾼다.
 - 작업 폴더 안에서는 자유롭게 고치고 명령을 실행한다. 폴더 밖과 인터넷은 막힌다. 막힌 파일 요청은 결과의 `refusals`에, 셸에서 막힌 일은 답변에 나온다. 필요하면 `approve`로 연다.
