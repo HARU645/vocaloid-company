@@ -155,7 +155,8 @@ if ($Stop) {
 
 $s = Get-Runtime
 if ($s -and $s.process_running) {
-    Write-Host '터널이 이미 켜져 있습니다. 새로 빌드한 서버를 쓰려면 -Stop 뒤에 다시 켜세요.'
+    if (-not (Test-Connected $s)) { Stop-WithMessage '터널이 이미 켜져 있지만 OpenAI에 연결되지 않았습니다. -Stop으로 끈 뒤 다시 켜세요.' }
+    Write-Host '터널이 이미 켜져 있고 OpenAI에 연결돼 있습니다. 새로 빌드한 서버를 쓰려면 -Stop 뒤에 다시 켜세요.'
     exit 0
 }
 if (-not (Test-Path -LiteralPath $serverJs)) { Stop-WithMessage '빌드된 서버가 없습니다. 저장소에서 npm run build를 실행하세요.' }
@@ -166,6 +167,7 @@ if ($serverArg -match '\s') { Stop-WithMessage "저장소 경로에 공백이 �
 Add-VaultType
 $key = [VocaloidVault]::Read($config.key_name)
 if (-not $key) { Stop-WithMessage "자격 증명 관리자에 터널 키가 없습니다: $($config.key_name). -SaveKey로 저장하세요." }
+$previousKey = $env:CONTROL_PLANE_API_KEY
 $env:CONTROL_PLANE_API_KEY = $key.Trim()
 $key = $null
 try {
@@ -174,7 +176,11 @@ try {
         'runtimes', 'connect', '--alias', $alias, '--profile', $alias, '--profile-dir', (Join-Path $stateDir 'profiles'),
         '--tunnel-id', $config.tunnel_id, '--runtime-api-key', 'env:CONTROL_PLANE_API_KEY',
         '--mcp-command', "node $serverArg", '--json')
-} finally { Remove-Item Env:\CONTROL_PLANE_API_KEY -ErrorAction SilentlyContinue }
+} finally {
+    # 값이 없던 경우($null) 대입하면 변수가 지워진다.
+    $env:CONTROL_PLANE_API_KEY = $previousKey
+    $previousKey = $null
+}
 
 $s = Get-Runtime
 for ($i = 0; $i -lt 30 -and $s -and $s.process_running -and -not (Test-Connected $s); $i++) {
@@ -185,7 +191,8 @@ if (-not ($s -and $s.process_running)) {
     Stop-WithMessage "tunnel-client가 시작되지 않았습니다. 아래 출력을 확인하세요.`n$(Hide-Key $r.Text)"
 }
 if (-not (Test-Connected $s)) {
-    Invoke-Client @('runtimes', 'stop', $alias) | Out-Null
+    $stopped = Invoke-Client @('runtimes', 'stop', $alias)
+    if ($stopped.Code -ne 0) { Stop-WithMessage "OpenAI에 연결하지 못했고 터널을 끄지도 못했습니다. -Stop을 다시 실행하거나 작업 관리자에서 tunnel-client(PID $($s.process.pid))를 끄세요.`n$(Hide-Key $stopped.Text)" }
     Stop-WithMessage 'OpenAI에 연결하지 못해 터널을 껐습니다. 터널 ID, 키 권한(Tunnels Read + Use), 인터넷을 확인하세요.'
 }
 Write-Host '준비됐습니다. ChatGPT에서 쓰는 동안 이 창을 닫지 마세요.' -ForegroundColor Green

@@ -11,6 +11,7 @@
 - **`wait`·`gather`의 상한 45초는 그대로 둔다.** 터널의 요청 제한은 대기열 시간을 포함해 120초다(OpenAI 문서). ChatGPT 앱 자체의 제한은 실측하지 않았다.
 - **연결 확인은 `ready`가 아니라 마지막 폴링 성공 시각으로 한다.** tunnel-client 0.0.18은 가짜 키와 가짜 터널 ID로도 `ready`, `healthy`를 true로 보고했다(실측). `/metrics`의 `commands_poll_last_successful_timestamp_seconds`는 가짜 터널에서 0으로 남고, 폴링에 응답하는 가짜 서버에서는 갱신됐다.
 - **키는 Windows 자격 증명 관리자에, 터널 ID는 `%USERPROFILE%\.vocaloid-company\tunnel\`에 둔다.** 저장소에는 둘 다 넣지 않는다.
+- **검증은 GPT(gpt-6.3-astra, 1216-01)가 맡았다.** 테스트 4개(`test/m5-server.test.ts`)를 썼고, 구현에 넣은 결함 4가지를 모두 잡았다. 가짜 tunnel-client로 스크립트를 PowerShell 5.1과 7에서 돌려 찾은 문제 3개를 고쳤다. 자동 종료가 실패해도 껐다고 안내한 것, 이미 켜졌지만 연결이 끊긴 터널을 성공으로 처리한 것, 호출한 셸의 `CONTROL_PLANE_API_KEY`를 지운 것이다.
 
 ## 2026-12-15 (M4 개정)
 
