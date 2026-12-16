@@ -104,6 +104,7 @@ async function runNextTurn(
       onProgress: progress.push,
       onConversation: (id) => {
         state.conversationId = id;
+        progress.save();
       },
       onRaw: (line) => {
         // 기록이 실패해도 일은 계속한다.
@@ -205,6 +206,10 @@ function progressWriter(store: JobStore, jobId: string, state: JobStateFile) {
     push: (progress: JobStateFile["progress"]) => {
       latest = progress;
       timer ??= setTimeout(flush, PROGRESS_WRITE_MS);
+    },
+    save: () => {
+      if (timer) clearTimeout(timer);
+      flush();
     },
     stop: async () => {
       if (timer) clearTimeout(timer);

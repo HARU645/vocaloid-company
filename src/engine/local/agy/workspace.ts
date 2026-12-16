@@ -54,16 +54,29 @@ async function list(dir: string): Promise<Dirent[]> {
   }
 }
 
-/** 쓰기 금지 규칙은 폴더가 있을 때만 걸리므로(실측) 턴 동안 만들어 둔다. 돌려준 함수가 빈 폴더를 치운다. */
-export async function holdConfigDirs(cwd: string): Promise<() => Promise<void>> {
+/**
+ * 쓰기 금지 규칙은 폴더가 있을 때만 걸리므로(실측) 턴 동안 만들어 둔다. 돌려준 함수가 새로 만든 빈 폴더를 치운다.
+ * inUse가 true면 같은 폴더에서 다른 린이 도는 중이라 남겨 둔다.
+ */
+export async function holdConfigDirs(
+  cwd: string,
+  inUse: () => Promise<boolean> = async () => false,
+): Promise<() => Promise<void>> {
   const dirs = CONFIG_DIRS.map((name) => join(cwd, name));
   const created: string[] = [];
   for (const dir of dirs) {
-    if ((await mkdir(dir, { recursive: true })) !== undefined) created.push(dir);
+    try {
+      // recursive를 쓰면 사라진 작업 폴더까지 새로 만든다.
+      await mkdir(dir);
+      created.push(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
   return async () => {
+    if (created.length === 0 || (await inUse())) return;
     for (const dir of created) {
-      // rmdir은 빈 폴더만 지운다. 같은 폴더에서 도는 다른 린이 쓰는 중이면 실패해도 된다.
+      // rmdir은 빈 폴더만 지운다.
       await rmdir(dir).catch(() => undefined);
     }
   };

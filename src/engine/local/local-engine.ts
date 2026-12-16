@@ -16,17 +16,20 @@ import {
 import type { WorkerDriver } from "./driver.js";
 import {
   COMPANY_HOME_ENV,
+  isMissing,
   type JobRecord,
   type JobStateFile,
   type JobStore,
   newJobId,
 } from "./job-store.js";
-import { isLocked } from "./lock.js";
+import { acquireLock, isLocked } from "./lock.js";
 import { INTERRUPTED_MESSAGE, initialState } from "./runner.js";
 
 const KEEP_FINISHED_MS = 30 * 24 * 60 * 60 * 1000;
 const RESPAWN_AFTER_MS = 5000;
 const MAX_SPAWNS = 3;
+/** 이만큼 지나면 다시 시도한다. 그 사이 PC에서 빌드를 고쳤을 수 있다. */
+const SPAWN_RESET_MS = 60_000;
 
 export interface LocalEngineOptions {
   store: JobStore;
@@ -90,7 +93,9 @@ export class LocalEngine implements Engine {
 
   async steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }> {
     const { state } = await this.read(jobId);
-    await this.store.addPrompt(jobId, text);
+    await this.store.addPrompt(jobId, text).catch((error: unknown) => {
+      throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
+    });
     this.spawns.delete(jobId);
     await this.ensureRunner(jobId);
     return { delivery: state.state === "running" ? "queued" : "applied" };
@@ -149,13 +154,16 @@ export class LocalEngine implements Engine {
 
   /** 파일과 잠금으로 지금 상태를 판정한다. inbox를 state보다 먼저 읽어야 그 사이 가져간 지시를 놓치지 않는다. */
   private async read(jobId: string): Promise<{ job: JobRecord; state: JobStateFile }> {
-    const job = await this.store.readJob(jobId);
-    if (!job) {
-      throw new EngineError(
-        "job_not_found",
-        `작업 "${jobId}"를 찾지 못했습니다(끝난 지 30일이 지난 작업은 지워집니다). assign이 돌려준 작업 ID를 그대로 넣었는지 확인하세요.`,
-      );
+    try {
+      return await this.readFiles(jobId);
+    } catch (error) {
+      throw error instanceof EngineError ? error : unreadable(jobId, error);
     }
+  }
+
+  private async readFiles(jobId: string): Promise<{ job: JobRecord; state: JobStateFile }> {
+    const job = await this.store.readJob(jobId);
+    if (!job) throw notFound(jobId);
     const entries = await this.store.inbox(jobId);
     const state = (await this.store.readState(jobId)) ?? initialState(job);
     if (entries.some((e) => e.kind === "prompt" && !state.taken.includes(e.name))) {
@@ -163,8 +171,8 @@ export class LocalEngine implements Engine {
         return { job, state: { ...state, state: "running", error: null } };
       }
       const error =
-        "실행기가 시작되지 않습니다. PC의 저장소에서 npm run build를 실행한 뒤 steer로 이어서 시키세요.";
-      return { job, state: { ...state, state: "failed", error } };
+        "실행기가 시작되지 않습니다. PC의 저장소에서 npm run build를 실행하고 1분 뒤 status를 부르면 남은 지시부터 이어서 합니다. 같은 지시를 다시 보내지 마세요.";
+      return { job, state: { ...state, state: "failed", text: null, error } };
     }
     if (state.state === "running" && !(await isLocked(jobId))) {
       // 상태를 읽은 뒤 잠금을 보기 전에 끝났을 수 있으므로 한 번 더 읽는다.
@@ -183,8 +191,10 @@ export class LocalEngine implements Engine {
     }
     const last = this.spawns.get(jobId);
     if (last && Date.now() - last.at < RESPAWN_AFTER_MS) return true;
-    if (last && last.count >= MAX_SPAWNS) return false;
-    this.spawns.set(jobId, { count: (last?.count ?? 0) + 1, at: Date.now() });
+    const expired = last !== undefined && Date.now() - last.at >= SPAWN_RESET_MS;
+    if (last && last.count >= MAX_SPAWNS && !expired) return false;
+    const count = last && !expired ? last.count : 0;
+    this.spawns.set(jobId, { count: count + 1, at: Date.now() });
     this.spawnRunner(jobId);
     return true;
   }
@@ -194,10 +204,33 @@ export class LocalEngine implements Engine {
     for (const jobId of await this.store.listJobIds()) {
       const state = await this.store.readState(jobId).catch(() => null);
       if (!state || state.state === "running" || !(Date.parse(state.updatedAt) < limit)) continue;
-      if ((await this.store.inbox(jobId)).length > 0 || (await isLocked(jobId))) continue;
-      await this.store.remove(jobId);
+      if ((await this.store.inbox(jobId)).length > 0) continue;
+      const lock = await acquireLock(jobId);
+      if (!lock) continue;
+      try {
+        await this.store.remove(jobId);
+      } finally {
+        await lock.release();
+      }
     }
   }
+}
+
+function notFound(jobId: string): EngineError {
+  return new EngineError(
+    "job_not_found",
+    `작업 "${jobId}"를 찾지 못했습니다(끝난 지 30일이 지난 작업은 지워집니다). assign이 돌려준 작업 ID를 그대로 넣었는지 확인하세요.`,
+  );
+}
+
+/** 파일 오류를 엔진 오류로 바꾼다. 그래야 wait와 gather가 이 일만 따로 알리고 나머지를 계속 본다. */
+function unreadable(jobId: string, cause: unknown): EngineError {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new EngineError(
+    "engine_unavailable",
+    `작업 "${jobId}"의 기록을 읽거나 쓰지 못했습니다(${detail}). 잠시 뒤 다시 시도하고, 반복되면 하루에게 알리세요.`,
+    { cause },
+  );
 }
 
 function unknownProvider(provider: string): string {

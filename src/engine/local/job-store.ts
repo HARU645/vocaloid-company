@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Grants, Progress, Refusal } from "../types.js";
 
 export const COMPANY_HOME_ENV = "VOCALOID_HOME";
@@ -44,7 +44,8 @@ export interface InboxEntry {
 }
 
 export function resolveCompanyHome(env: NodeJS.ProcessEnv = process.env): string {
-  return env[COMPANY_HOME_ENV]?.trim() || join(homedir(), ".vocaloid-company");
+  // 실행기는 다른 폴더에서 뜨므로 상대 경로를 그대로 넘기면 서로 다른 곳을 본다.
+  return resolve(env[COMPANY_HOME_ENV]?.trim() || join(homedir(), ".vocaloid-company"));
 }
 
 export function newJobId(): string {
@@ -136,8 +137,14 @@ export class JobStore {
     return names.filter((name) => JOB_ID.test(name));
   }
 
+  /** 지우는 사이 들어온 지시를 잃지 않게, 먼저 이름을 바꿔 새 지시를 막고 남은 지시가 없을 때만 지운다. */
   async remove(jobId: string): Promise<void> {
-    await rm(this.dir(jobId), { recursive: true, force: true });
+    const dir = this.dir(jobId);
+    const retired = join(this.jobsDir, `removing-${jobId}`);
+    await rename(dir, retired);
+    const left = await readdir(join(retired, "inbox")).catch(emptyIfMissing);
+    if (left.length > 0) await rename(retired, dir);
+    else await rm(retired, { recursive: true, force: true });
   }
 
   private async add(jobId: string, kind: InboxEntry["kind"], body: object): Promise<string> {

@@ -4,9 +4,9 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-const home = process.env.VOCALOID_HOME?.trim() || join(homedir(), ".vocaloid-company");
+const home = resolve(process.env.VOCALOID_HOME?.trim() || join(homedir(), ".vocaloid-company"));
 const source = process.argv[2] ?? join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe");
 if (!existsSync(source)) {
   console.error(

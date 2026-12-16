@@ -79,17 +79,14 @@ export async function waitForJobs(
       pending.map(async (jobId) => {
         try {
           const status = await engine.status(jobId);
-          return { jobId, state: status.state, network: status.network };
+          return { jobId, state: status.state, network: status.network, refusals: status.refusals };
         } catch (error) {
           setAside(jobId, error);
-          return { jobId, state: null, network: null };
+          return { jobId, state: null, network: null, refusals: null };
         }
       }),
     );
-    const known = states.filter(
-      (s): s is { jobId: string; state: JobState; network: NetworkGrant | null } =>
-        s.state !== null,
-    );
+    const known = states.filter((s): s is typeof s & { state: JobState } => s.state !== null);
     const terminal = known.filter((s) => TERMINAL.has(s.state));
     const attention = known.filter((s) => s.state === "needs_permission");
     const running = known.filter((s) => s.state === "running").map((s) => s.jobId);
@@ -97,9 +94,9 @@ export async function waitForJobs(
     const timedOut = clock.now() >= deadline;
     if (terminal.length > 0 || attention.length > 0 || running.length === 0 || timedOut) {
       const results = await Promise.all(
-        terminal.map(async ({ jobId, state, network }) => {
+        terminal.map(async ({ jobId, state, network, refusals }) => {
           if (state === "cancelled") {
-            return { job_id: jobId, state, text: null, error: null, network, refusals: null };
+            return { job_id: jobId, state, text: null, error: null, network, refusals };
           }
           try {
             const r = await engine.result(jobId);

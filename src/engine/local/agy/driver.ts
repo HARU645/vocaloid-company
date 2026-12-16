@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { ModeCheck } from "../../types.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { JobStore, readJson } from "../job-store.js";
+import { isLocked } from "../lock.js";
 import {
   AgyOutput,
   buildArgs,
@@ -72,6 +73,11 @@ export class AgyDriver implements WorkerDriver {
       refusals: [],
     });
 
+    if ((await realpath(job.cwd).catch(() => null)) !== job.cwd) {
+      return fail(
+        `작업 폴더 "${job.cwd}"가 없어졌거나 다른 곳으로 옮겨졌습니다. 지금 경로로 새로 맡기세요.`,
+      );
+    }
     const unsafe = await this.checkWorkspace(job.cwd);
     if (unsafe !== null) return fail(unsafe);
     const exe = await this.exeFor(job.cliVersion);
@@ -83,7 +89,7 @@ export class AgyDriver implements WorkerDriver {
     const model = resolveModel(job.model, job.thinking);
     const args = buildArgs({ model, settings, conversationId: input.conversationId });
     const output = new AgyOutput();
-    const release = await holdConfigDirs(job.cwd);
+    const release = await holdConfigDirs(job.cwd, () => this.othersIn(job.id, job.cwd));
     let stderr = "";
     try {
       if (signal.aborted) return { ...fail(""), outcome: "cancelled", error: null };
@@ -147,6 +153,19 @@ export class AgyDriver implements WorkerDriver {
       return { outcome: "cancelled", conversationId, text: null, error: null, refusals };
     }
     return { outcome: "failed", conversationId, text: null, error: result.error, refusals };
+  }
+
+  /** 같은 폴더에서 도는 다른 작업이 있는지. 확인하지 못하면 있다고 본다. */
+  private async othersIn(jobId: string, cwd: string): Promise<boolean> {
+    try {
+      for (const id of await this.store.listJobIds()) {
+        if (id === jobId || (await this.store.readState(id))?.state !== "running") continue;
+        if ((await this.store.readJob(id))?.cwd === cwd && (await isLocked(id))) return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
   }
 
   private exePath(version: string): string {

@@ -348,7 +348,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
         return {
           job_id,
           state,
-          ...(droppedInstructions ? { dropped_instructions: droppedInstructions } : {}),
+          ...(droppedInstructions !== null ? { dropped_instructions: droppedInstructions } : {}),
         };
       }),
   );
