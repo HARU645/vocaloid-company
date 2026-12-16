@@ -65,10 +65,12 @@ export interface JobStatus {
   capabilities: EngineCapabilities;
   /** 열어 준 도메인. null은 기록이 없는 일(M4 이전에 맡긴 일) */
   network: NetworkGrant | null;
-  /** 아래 셋은 엔진이 기록하지 않으면 null */
+  /** 아래 넷은 엔진이 기록하지 않으면 null */
   progress: Progress | null;
   refusals: Refusal[] | null;
   grants: Grants | null;
+  /** 일꾼이 파일 도구로 고친 파일의 절대 경로. 셸로 고친 파일은 들어가지 않는다 */
+  edited: string[] | null;
 }
 
 export interface JobResult {
@@ -98,6 +100,8 @@ export interface Engine {
   /** 공급자와 권한 모드를 start가 받아 줄지 미리 본다. mode를 생략하면 기본으로 골라질 모드를 돌려준다. */
   checkMode(provider: string, mode?: string): Promise<ModeCheck>;
   steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }>;
+  /** 끝난 일에 폴더와 도메인을 더 열어 주고 같은 대화로 잇는다. 지금까지 열린 것 전체를 돌려준다. */
+  grant(jobId: string, grants: Grants, text: string): Promise<Grants>;
   cancel(jobId: string): Promise<CancelOutcome>;
   status(jobId: string): Promise<JobStatus>;
   result(jobId: string): Promise<JobResult>;

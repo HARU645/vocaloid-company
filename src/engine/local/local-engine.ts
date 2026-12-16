@@ -3,10 +3,12 @@ import { spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { assertDirectory } from "../cwd.js";
+import { mergeGrants } from "../grants.js";
 import {
   type CancelOutcome,
   type Engine,
   EngineError,
+  type Grants,
   type JobResult,
   type JobStatus,
   type ModeCheck,
@@ -93,12 +95,31 @@ export class LocalEngine implements Engine {
 
   async steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }> {
     const { state } = await this.read(jobId);
-    await this.store.addPrompt(jobId, text).catch((error: unknown) => {
-      throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
-    });
-    this.spawns.delete(jobId);
-    await this.ensureRunner(jobId);
+    await this.send(jobId, text);
     return { delivery: state.state === "running" ? "queued" : "applied" };
+  }
+
+  async grant(jobId: string, grants: Grants, text: string): Promise<Grants> {
+    const { job, state } = await this.read(jobId);
+    if (state.state === "running") {
+      throw new EngineError(
+        "invalid_input",
+        `작업 "${jobId}"가 아직 돌고 있어 권한을 바꿀 수 없습니다. wait로 끝난 것을 확인한 뒤 다시 부르세요.`,
+      );
+    }
+    const driver = this.drivers.find((d) => d.provider === job.provider);
+    if (!driver) throw new EngineError("invalid_input", unknownProvider(job.provider));
+    const folders = await Promise.all(
+      grants.folders.map(async ({ path, access }) => {
+        await assertDirectory(path);
+        return { path: await realpath(path), access };
+      }),
+    );
+    const merged = mergeGrants(state.grants, { folders, domains: grants.domains });
+    const unsafe = await driver.checkGrants(merged);
+    if (unsafe !== null) throw new EngineError("invalid_input", unsafe);
+    await this.send(jobId, text, merged);
+    return merged;
   }
 
   async cancel(jobId: string): Promise<CancelOutcome> {
@@ -134,6 +155,7 @@ export class LocalEngine implements Engine {
       progress: state.progress,
       refusals: state.refusals,
       grants: state.grants,
+      edited: state.edited ?? [],
     };
   }
 
@@ -151,6 +173,14 @@ export class LocalEngine implements Engine {
   }
 
   async close(): Promise<void> {}
+
+  private async send(jobId: string, text: string, grants?: Grants): Promise<void> {
+    await this.store.addPrompt(jobId, text, grants).catch((error: unknown) => {
+      throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
+    });
+    this.spawns.delete(jobId);
+    await this.ensureRunner(jobId);
+  }
 
   /** 파일과 잠금으로 지금 상태를 판정한다. inbox를 state보다 먼저 읽어야 그 사이 가져간 지시를 놓치지 않는다. */
   private async read(jobId: string): Promise<{ job: JobRecord; state: JobStateFile }> {

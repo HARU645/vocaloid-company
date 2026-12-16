@@ -1,7 +1,16 @@
 // 도구 응답 모양과 오류 변환. 모든 도구가 같은 형식으로 답하게 한다.
 import { EngineError } from "../engine/types.js";
 
-export type ToolErrorCode = "invalid_input" | "invalid_network" | "role_not_found" | "role_invalid";
+export type ToolErrorCode =
+  | "invalid_input"
+  | "invalid_network"
+  | "role_not_found"
+  | "role_invalid"
+  | "confirmation_required"
+  | "not_a_repository"
+  | "unsafe_repository"
+  | "snapshot_changed"
+  | "git_failed";
 
 /** 엔진까지 가지 않고 서버 층에서 거절한 요청. message에는 원인과 다음 할 일을 한 문장씩 담는다. */
 export class ToolError extends Error {

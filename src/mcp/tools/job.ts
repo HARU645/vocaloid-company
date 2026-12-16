@@ -13,7 +13,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
     "status",
     {
       title: "작업 상태",
-      description: `맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다. progress는 마지막 도구, 도구 호출 수, 마지막 움직임 시각이고 gemini만 기록한다. ${NETWORK_OUTPUT}`,
+      description: `맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다. progress는 마지막 도구, 도구 호출 수, 마지막 움직임 시각이고 gemini만 기록한다. edited는 파일 도구로 고친 파일이고 셸로 고친 것은 빠진다. ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -39,6 +39,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
           },
           refusals: s.refusals,
           grants: s.grants,
+          edited: s.edited,
         };
       }),
   );

@@ -3,6 +3,7 @@ import { isLocalJobId } from "./local/job-store.js";
 import type {
   CancelOutcome,
   Engine,
+  Grants,
   JobResult,
   JobStatus,
   ModeCheck,
@@ -30,6 +31,10 @@ export class RouterEngine implements Engine {
 
   steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }> {
     return this.byJob(jobId).steer(jobId, text);
+  }
+
+  grant(jobId: string, grants: Grants, text: string): Promise<Grants> {
+    return this.byJob(jobId).grant(jobId, grants, text);
   }
 
   cancel(jobId: string): Promise<CancelOutcome> {

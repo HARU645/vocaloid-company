@@ -22,6 +22,8 @@ export interface TurnOutcome {
   text: string | null;
   error: string | null;
   refusals: Refusal[];
+  /** 파일 도구로 고친 파일의 절대 경로 */
+  edited?: string[];
 }
 
 export interface WorkerDriver {
@@ -31,5 +33,7 @@ export interface WorkerDriver {
   checkMode(mode?: string): ModeCheck;
   /** 이 폴더에서 일을 시작해도 안전한지. 아니면 이유를 돌려준다. runTurn도 턴마다 같은 검사를 한다 */
   checkWorkspace(cwd: string): Promise<string | null>;
+  /** 이만큼 열어 주면 격리가 풀리는지. 풀리면 이유를 돌려준다 */
+  checkGrants(grants: Grants): Promise<string | null>;
   runTurn(input: TurnInput): Promise<TurnOutcome>;
 }

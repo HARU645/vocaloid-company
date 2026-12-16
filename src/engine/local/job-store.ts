@@ -32,6 +32,8 @@ export interface JobStateFile {
   progress: Progress;
   refusals: Refusal[];
   grants: Grants;
+  /** 지금까지 파일 도구로 고친 파일. M7 이전 작업에는 없다 */
+  edited?: string[];
   /** 마지막 턴이 가져간 inbox 파일 이름. done으로 옮기기 전에 죽어도 새 지시로 다시 읽지 않게 남긴다 */
   taken: string[];
   droppedInstructions: number;
@@ -94,8 +96,9 @@ export class JobStore {
     return writeJson(join(this.dir(jobId), "state.json"), state);
   }
 
-  addPrompt(jobId: string, text: string): Promise<string> {
-    return this.add(jobId, "prompt", { text });
+  /** 열어 줄 것은 지시와 한 파일에 담는다. 따로 넣으면 하나만 처리되거나 하나만 중단될 수 있다. */
+  addPrompt(jobId: string, text: string, grants?: Grants): Promise<string> {
+    return this.add(jobId, "prompt", { text, ...(grants ? { grants } : {}) });
   }
 
   addCancel(jobId: string): Promise<string> {
@@ -105,6 +108,11 @@ export class JobStore {
   async readPrompt(jobId: string, name: string): Promise<string> {
     const message = await readJson<{ text: string }>(join(this.dir(jobId), "inbox", name));
     return message?.text ?? "";
+  }
+
+  async readGrants(jobId: string, name: string): Promise<Grants | null> {
+    const message = await readJson<{ grants?: Grants }>(join(this.dir(jobId), "inbox", name));
+    return message?.grants ?? null;
   }
 
   /** inbox에 남은 파일. 이름에 시각이 있어 이름순이 보낸 순서다. */

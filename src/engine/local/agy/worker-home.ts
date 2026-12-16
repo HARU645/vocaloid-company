@@ -62,6 +62,10 @@ function inside(root, target) {
   return rel === "" || (!path.isAbsolute(rel) && rel !== ".." && !/^\\.\\.[\\\\/]/.test(rel));
 }
 
+function record(file, value) {
+  if (file) fs.appendFileSync(file, JSON.stringify(value) + "\\n");
+}
+
 function judge(event, grants) {
   const call = event.toolCall ?? {};
   const args = call.args ?? {};
@@ -74,8 +78,14 @@ function judge(event, grants) {
   if (write && CONFIG_DIRS.some((name) => inside(path.join(cwd, name), target))) {
     return { kind, target, reason: "Agent config folders are read-only: " + target };
   }
+  if (write && target.split(path.sep).some((part) => part.toLowerCase() === ".git")) {
+    return { kind, target, reason: "Git metadata is read-only: " + target };
+  }
   const open = grants.folders.filter((f) => !write || f.access === "write").map((f) => real(f.path));
-  if ([cwd, ...open].some((root) => inside(root, target))) return null;
+  if ([cwd, ...open].some((root) => inside(root, target))) {
+    if (write) record(process.env.VC_EDITS, target);
+    return null;
+  }
   return { kind, target, reason: "Outside the work folder: " + target };
 }
 
@@ -84,10 +94,7 @@ process.stdin.on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => {
   const refusal = judge(JSON.parse(input), JSON.parse(process.env.VC_GRANTS ?? '{"folders":[]}'));
   if (refusal === null) return process.stdout.write("{}");
-  if (process.env.VC_REFUSALS) {
-    const line = JSON.stringify({ kind: refusal.kind, target: refusal.target });
-    fs.appendFileSync(process.env.VC_REFUSALS, line + "\\n");
-  }
+  record(process.env.VC_REFUSALS, { kind: refusal.kind, target: refusal.target });
   const reason = refusal.reason + ". Do not retry. Continue with the rest and list this refusal in the final answer.";
   process.stdout.write(JSON.stringify({ decision: "deny", reason }));
 });
