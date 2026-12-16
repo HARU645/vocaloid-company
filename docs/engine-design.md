@@ -163,7 +163,7 @@ interface WorkerDriver {
 - `cancel`은 실제 상태를 돌려준다. MCP의 `cancel`도 고정값 대신 그 값을 쓴다.
 - M7에서 `Engine`에 `grant(jobId, grants, text)`를 더한다. Paseo 작업은 `invalid_input`으로 거절한다.
 - `RouterEngine`: `start`와 `checkMode`는 공급자로, 나머지는 작업 ID로 고른다. 한쪽 엔진이 꺼져 있어도 다른 쪽 작업은 되어야 한다. `wait`와 `gather`는 상태 조회와 결과 조회 모두에서 엔진 오류를 항목별로 `unavailable`에 담고, 없는 ID(`unknown`)와 구별한다. `checkRoleModes`는 확인하지 못한 역할만 알리고 나머지 판정은 유지한다.
-- `title`, `needs_attention`의 "Paseo 앱" 문구와 `assign`의 "Gemini는 거절된다" 안내를 고친다.
+- `title`, `needs_attention`의 "Paseo 앱" 문구와 `assign`의 "Gemini는 거절된다" 안내를 고친다. "도메인을 열면 셸을 쓸 수 없다"는 안내는 Claude 일꾼에만 해당한다고 바꾼다.
 
 ## 8. 승인, 변경 보기, 커밋 (M7)
 
@@ -221,9 +221,10 @@ interface WorkerDriver {
 | 한글과 공백이 있는 작업 폴더 | 파일 도구와 셸 모두 쓰기 성공 |
 | 명명된 파이프 잠금 | 두 번째는 `EADDRINUSE`. 잡은 프로세스를 강제로 끄면 바로 다시 잡힘 |
 
-## 11. 정할 것과 남은 위험
+## 11. 정해진 것과 남은 위험
 
-- **하루가 정할 것:** 린에게 도메인을 열어 줄지. 지금 절대 선은 웹을 읽는 일꾼에게 셸을 주지 않는다. 린의 셸은 폴더와 도메인이 모두 갇혀 있어 열어도 피해 범위가 작고, 열지 않으면 패키지 설치가 안 된다. 정하기 전까지 린의 `domains`는 빈 목록만 받는다.
+- **정해진 것(2026-12-16 하루):** 린에게는 셸이 있는 채로 필요한 도메인을 열어 준다. M6부터 `assign`의 `network.domains`를 받는다. 도메인 검증은 지금의 `parseDomains`를 그대로 쓴다. `read_url(<도메인>)` 규칙은 하위 도메인까지 연다(agy 문서).
+- 연 도메인으로 작업 폴더의 내용이 나갈 수 있다. 하루가 알고 감수한다. 연 도메인은 지금처럼 결과에 항상 표시한다.
 - 린의 샌드박스는 `.git` 쓰기를 막는다. worktree에서는 `git status`도 실패했다. 병렬 구현용 worktree 도구는 이번 범위에 없다.
 - `%TEMP%`는 샌드박스 예외라서 작업 폴더 밖인데도 쓰인다.
 - Claude 일꾼의 셸은 여전히 샌드박스가 없다. Claude를 옮길 때 푼다.
