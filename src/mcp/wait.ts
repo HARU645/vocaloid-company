@@ -41,6 +41,13 @@ export interface WaitOutcome {
   }[];
   needs_attention: { job_id: string; state: "needs_permission"; approvals: ApprovalView[] }[];
   still_running: string[];
+  /** still_running의 일마다 경과와 건강 판정 */
+  running: {
+    job_id: string;
+    elapsed_s: number | null;
+    health: JobStatus["health"];
+    typical_s: number | null;
+  }[];
   unknown: { job_id: string; error: string; message: string }[];
   /** 상태나 결과를 읽지 못한 일. 일이 없다는 뜻이 아니다 */
   unavailable: { job_id: string; error: string; message: string }[];
@@ -56,6 +63,8 @@ export function resolveWaitMaxSeconds(env: NodeJS.ProcessEnv = process.env): num
 export function clampWaitSeconds(requested: number | undefined, maxSeconds: number): number {
   return Math.min(requested ?? maxSeconds, maxSeconds);
 }
+
+const seconds = (ms: number | null) => (ms === null ? null : Math.round(ms / 1000));
 
 const TERMINAL: ReadonlySet<JobState> = new Set(["done", "failed", "cancelled"]);
 
@@ -126,6 +135,15 @@ export async function waitForJobs(
           approvals: s.approvals.map(approvalView),
         })),
         still_running: running,
+        running: running.map((jobId) => {
+          const s = known.find((item) => item.jobId === jobId);
+          return {
+            job_id: jobId,
+            elapsed_s: seconds(s?.elapsedMs ?? null),
+            health: s?.health ?? null,
+            typical_s: seconds(s?.typicalMs ?? null),
+          };
+        }),
         unknown,
         unavailable,
         timed_out:

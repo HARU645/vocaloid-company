@@ -13,6 +13,7 @@ import type { ToolContext } from "./tools/context.js";
 import { registerGitTools } from "./tools/git.js";
 import { registerJobTools } from "./tools/job.js";
 import { registerRoleTools } from "./tools/roles.js";
+import { registerUpdateTools } from "./tools/updates.js";
 import { registerUsageTools } from "./tools/usage.js";
 import { registerWaitTools } from "./tools/wait.js";
 import { DEFAULT_WAIT_POLL_MS, realClock, resolveWaitMaxSeconds, type WaitClock } from "./wait.js";
@@ -58,6 +59,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     registerRoleTools,
     registerAssignTools,
     registerWaitTools,
+    registerUpdateTools,
     registerUsageTools,
     registerJobTools,
     registerApproveTools,

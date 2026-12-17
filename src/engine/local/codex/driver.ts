@@ -21,6 +21,7 @@ export class CodexDriver implements WorkerDriver {
 
   readonly provider = CODEX_PROVIDER;
   readonly liveSteer = true;
+  readonly stallAfterMs = 10 * 60_000;
   protected readonly versions: CliVersions;
   protected readonly launch: LaunchCli;
 

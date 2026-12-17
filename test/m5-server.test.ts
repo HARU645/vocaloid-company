@@ -32,10 +32,10 @@ it("initialize explains use cases and both workflows within 512 characters", asy
   expect(intro).toMatch(/리뷰[^.]*\bassign_same\b[^.]*\bgather\b/);
 });
 
-it("tools/list marks exactly the seven read tools as read-only", async () => {
+it("tools/list marks exactly the eight read tools as read-only", async () => {
   const { client } = await connect();
   const { tools } = await client.listTools();
-  const read = ["changes", "gather", "result", "roles", "status", "usage", "wait"];
+  const read = ["changes", "gather", "result", "roles", "status", "updates", "usage", "wait"];
   const write = ["approve", "assign", "assign_many", "assign_same", "cancel", "commit", "steer"];
   expect(tools.map((t) => t.name).sort()).toEqual([...read, ...write].sort());
   const marked = tools.filter((t) => t.annotations?.readOnlyHint === true);

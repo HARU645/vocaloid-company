@@ -72,6 +72,8 @@ export interface WorkerDriver {
   readonly provider: string;
   /** 도는 턴에 지시를 넣을 수 있는지 */
   readonly liveSteer: boolean;
+  /** 모델 활동이 이만큼 없으면 멈춤으로 본다. 알리기만 하고 중단하지 않는다. 생략하면 10분 */
+  readonly stallAfterMs?: number;
   /** CLI를 쓸 수 있는지. version은 새 작업이 쓸 버전 */
   check(): Promise<{ ok: true; version: string } | { ok: false; reason: string }>;
   checkMode(mode?: string): ModeCheck;

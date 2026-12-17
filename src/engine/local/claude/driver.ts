@@ -22,6 +22,7 @@ export class ClaudeDriver implements WorkerDriver {
 
   readonly provider = CLAUDE_PROVIDER;
   readonly liveSteer = true;
+  readonly stallAfterMs = 10 * 60_000;
   protected readonly versions: CliVersions;
 
   constructor(

@@ -65,7 +65,7 @@ export const registerWaitTools: RegisterTools = (server, context) => {
     "wait",
     {
       title: "끝날 때까지 기다리기",
-      description: `하나라도 끝나거나 승인을 요청하면 바로 돌아온다. finished에서 답변과 오류를 읽는다. needs_attention의 approvals는 approve로 답한다. ${WAIT_AFTER_ANSWER} still_running에 남은 ID도 함께 넣는다. ${limits}. 시간이 다 되면 timed_out이 true다. unknown은 모르는 ID이고 unavailable은 지금 읽지 못한 일이다.`,
+      description: `하나라도 끝나거나 승인을 요청하면 바로 돌아온다. finished에서 답변과 오류를 읽는다. needs_attention의 approvals는 approve로 답한다. ${WAIT_AFTER_ANSWER} still_running에 남은 ID도 함께 넣는다. ${limits}. 시간이 다 되면 timed_out이 true다. running에는 still_running의 경과(elapsed_s), 건강 판정(health), 보통 걸리는 시간(typical_s)이 있다. unknown은 모르는 ID이고 unavailable은 지금 읽지 못한 일이다.`,
       inputSchema: z.object({
         job_ids: z.array(z.string().min(1)).min(1).max(20).describe("기다릴 작업 ID 목록"),
         timeout_seconds: timeout,

@@ -20,6 +20,8 @@ import {
   type UsageReport,
 } from "../types.js";
 import type { WorkerDriver } from "./driver.js";
+import { typicalMs } from "./durations.js";
+import { elapsedMs, judgeHealth } from "./health.js";
 import {
   COMPANY_HOME_ENV,
   isMissing,
@@ -91,6 +93,7 @@ export class LocalEngine implements Engine {
       cwd,
       systemPrompt: input.systemPrompt ?? null,
       title: input.title ?? null,
+      role: input.role ?? null,
       cliVersion: cli.version,
       createdAt: new Date().toISOString(),
       grants,
@@ -193,10 +196,15 @@ export class LocalEngine implements Engine {
 
   async status(jobId: string): Promise<JobStatus> {
     const { job, state } = await this.read(jobId);
+    const driver = this.drivers.find((d) => d.provider === job.provider);
+    const now = Date.now();
+    const role = job.role ?? null;
     return {
       jobId,
       ...visible(state),
       provider: job.provider,
+      role,
+      title: job.title,
       model: job.model,
       mode: job.mode,
       cwd: job.cwd,
@@ -212,7 +220,26 @@ export class LocalEngine implements Engine {
       refusals: state.refusals,
       grants: state.grants,
       edited: state.edited ?? [],
+      turnStartedAt: state.turnStartedAt ?? null,
+      heartbeatAt: state.heartbeatAt ?? null,
+      stalledAt: state.stalledAt ?? null,
+      health: judgeHealth(state, driver?.stallAfterMs, now),
+      elapsedMs: elapsedMs(state, now),
+      typicalMs: await typicalMs(this.store.home, { provider: job.provider, role }),
     };
+  }
+
+  async recent(since: Date): Promise<JobStatus[]> {
+    const list: JobStatus[] = [];
+    for (const jobId of await this.store.listJobIds()) {
+      // 한 일의 기록이 깨져도 나머지는 보여 준다.
+      const state = await this.store.readState(jobId).catch(() => null);
+      if (state && state.state !== "running" && !(Date.parse(state.updatedAt) >= since.getTime()))
+        continue;
+      const status = await this.status(jobId).catch(() => null);
+      if (status) list.push(status);
+    }
+    return list;
   }
 
   async result(jobId: string): Promise<JobResult> {

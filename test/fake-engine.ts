@@ -22,6 +22,10 @@ interface FakeJob {
   error: string | null;
   steers: string[];
   approvals: PendingApproval[];
+  /** 상태가 마지막으로 바뀐 시각(ms). recent가 쓴다 */
+  changedAt: number;
+  /** setStatus로 덮어쓴 칸 */
+  overrides: Partial<JobStatus>;
 }
 
 /** 테스트용 엔진. finish(), fail(), setState()로 일의 상태를 바꾼다. */
@@ -45,16 +49,27 @@ export class FakeEngine implements Engine {
     const job = this.get(jobId);
     job.state = "done";
     job.text = text;
+    job.changedAt = Date.now();
   }
 
   fail(jobId: string, error: string): void {
     const job = this.get(jobId);
     job.state = "failed";
     job.error = error;
+    job.changedAt = Date.now();
   }
 
   setState(jobId: string, state: JobState): void {
-    this.get(jobId).state = state;
+    const job = this.get(jobId);
+    job.state = state;
+    job.changedAt = Date.now();
+  }
+
+  /** status가 돌려줄 칸을 덮어쓴다. health, elapsedMs 같은 M14 칸을 시험할 때 쓴다. */
+  setStatus(jobId: string, patch: Partial<JobStatus>, changedAt?: number): void {
+    const job = this.get(jobId);
+    job.overrides = { ...job.overrides, ...patch };
+    if (changedAt !== undefined) job.changedAt = changedAt;
   }
 
   /** 승인 요청을 걸어 needs_permission으로 만든다. */
@@ -82,6 +97,8 @@ export class FakeEngine implements Engine {
       error: null,
       steers: [],
       approvals: [],
+      changedAt: Date.now(),
+      overrides: {},
     });
     return { jobId };
   }
@@ -150,7 +167,34 @@ export class FakeEngine implements Engine {
       refusals: [],
       grants: { folders: [], domains: job.input.network.domains },
       edited: [],
+      role: job.input.role ?? null,
+      title: job.input.title ?? null,
+      turnStartedAt: null,
+      heartbeatAt: null,
+      stalledAt: null,
+      health:
+        job.state === "running"
+          ? "active"
+          : job.state === "needs_permission"
+            ? "waiting_approval"
+            : null,
+      elapsedMs: null,
+      typicalMs: null,
+      ...job.overrides,
     };
+  }
+
+  async recent(since: Date): Promise<JobStatus[]> {
+    this.assertAvailable();
+    const ids = [...this.jobs.entries()]
+      .filter(
+        ([, job]) =>
+          job.state === "running" ||
+          job.state === "needs_permission" ||
+          job.changedAt >= since.getTime(),
+      )
+      .map(([id]) => id);
+    return Promise.all(ids.map((id) => this.status(id)));
   }
 
   async result(jobId: string): Promise<JobResult> {

@@ -41,6 +41,7 @@ describe("MCP tools", () => {
       "roles",
       "status",
       "steer",
+      "updates",
       "usage",
       "wait",
     ]);
