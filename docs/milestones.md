@@ -13,7 +13,7 @@
 | M6 | 완료 (2026-12-16) | 자체 엔진 뼈대와 린 (`docs/engine-design.md`) |
 | M7 | 완료 (2026-12-16) | 승인, 변경 보기, 커밋 도구 (`docs/m7-spec.md`) |
 | M8 | 완료 (2026-12-17) | 린의 CLI 자동 업데이트 (`docs/m8-spec.md`) |
-| 후보 | 미정 | 역할 전체 다시 설정(2026-12-16 하루 요청), 자체 엔진으로 Codex와 Claude 옮기기와 Paseo 제거(`docs/engine-intent.md`), 일꾼 진행 화면, 유튜브 영상 분석 서버 도구(Gemini API) |
+| 후보 | 미정 | 자체 엔진으로 Codex와 Claude 옮기기와 Paseo 제거(`docs/engine-intent.md`), 일꾼 진행 화면, 유튜브 영상 분석 서버 도구(Gemini API) |
 
 ## M1. 엔진 인터페이스와 일 하나 맡기기
 
