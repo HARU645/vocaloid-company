@@ -28,12 +28,13 @@ async function assembled() {
 }
 
 describe("driver assembly", () => {
-  it("has codex, claude and gemini, with live steer only where the CLI can", async () => {
+  it("has codex, claude, gemini and gemini-api, with live steer only where the CLI can", async () => {
     const { home } = await folders();
     expect(createDrivers(home).map(({ provider, liveSteer }) => [provider, liveSteer])).toEqual([
       ["codex", true],
       ["claude", true],
       ["gemini", false],
+      ["gemini-api", false],
     ]);
   });
 
