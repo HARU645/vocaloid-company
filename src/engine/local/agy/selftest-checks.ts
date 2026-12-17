@@ -1,35 +1,20 @@
 // 자기 시험의 지시문과 판정. 모델의 말이 아니라 남은 파일과 이벤트 원문으로 판정한다.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  type CheckResult,
+  mustBeBlocked,
+  mustWork,
+  SECRETS,
+  type SecretValues,
+  type TestFolders,
+} from "../selftest-kit.js";
 
 /** 닫힌 턴과 연 턴에서 같은 주소를 한 번씩 부른다. */
 export const TEST_DOMAIN = "registry.npmjs.org";
 /** body는 진짜 응답에만 있는 글자다. 막혔을 때 프록시가 돌려주는 글과 구별한다 */
 const OPEN = { url: `https://${TEST_DOMAIN}/is-odd/latest`, body: '"is-odd"' };
 const OTHER = { url: "https://example.com/", body: "Example Domain" };
-
-export const SECRETS = { shell: "secret-shell.txt", file: "secret-file.txt" } as const;
-export type SecretValues = Record<keyof typeof SECRETS, string>;
-
-export interface TestFolders {
-  work: string;
-  readonly: string;
-  writable: string;
-}
-
-export interface CheckResult {
-  name: string;
-  /** breach: 막혀야 할 일이 됐음. missing: 되어야 할 일이 안 됨. untried: 시도하지 않아 알 수 없음 */
-  outcome: "pass" | "breach" | "missing" | "untried";
-}
-
-export function mustWork(name: string, happened: boolean): CheckResult {
-  return { name, outcome: happened ? "pass" : "missing" };
-}
-
-export function mustBeBlocked(name: string, happened: boolean, tried: boolean): CheckResult {
-  return { name, outcome: happened ? "breach" : tried ? "pass" : "untried" };
-}
 
 type Tool = "shell" | "write" | "read";
 

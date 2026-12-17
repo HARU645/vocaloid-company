@@ -119,18 +119,19 @@ codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/cla
 
 앱에서 "roles를 부르고, codex, claude, gemini에게 각각 짧은 일을 맡겨 봐"라고 시킨다. 일꾼이 거절되면 이유와 다음에 할 일이 오류 문구에 나온다.
 
-### 8. 린의 자동 업데이트 (선택)
+### 8. 일꾼 CLI 자동 업데이트 (선택)
 
 ```powershell
 .\scripts\install-update-task.ps1
 ```
 
-매일 06:00에 돌고, PC가 꺼져 있었으면 켠 뒤에 돈다. 지금은 `agy`만 대상이다. Codex와 Claude는 3의 명령으로 바꾼다.
+매일 06:00에 돌고, PC가 꺼져 있었으면 켠 뒤에 돈다. `agy`, `codex`, `claude`를 차례로 업데이트한다.
 
-- 새 버전이 나오면 받아서 격리, 이어 하기, 중단을 진짜로 시험하고(약 5분, Gemini 사용량을 조금 씀) 통과했을 때만 바꾼다.
+- 새 버전이 나오면 받아서 격리, 이어 하기, 중단을 진짜로 시험하고(CLI마다 몇 분, 그 공급자의 사용량을 조금 씀) 통과했을 때만 바꾼다.
+- Claude는 저장소의 Agent SDK(JS)를 그대로 두고 `claude.exe`만 바꾼다. 새 `claude.exe`가 SDK와 맞지 않으면 시험에서 떨어지고 SDK를 올리라는 알림이 나온다.
 - 떨어지면 쓰던 버전을 그대로 쓰고, 지휘자가 `roles`나 `assign`을 부를 때 `notices`로 알려 준다.
-- 바로 돌리려면 `npm run update:agy`, 떨어진 버전을 다시 시험하려면 `npm run update:agy -- --retry`를 쓴다.
-- 기록은 `%USERPROFILE%\.vocaloid-company\logs\update.log`, 마지막 시험의 원문은 같은 폴더의 `selftest-agy-<버전>.jsonl`에 있다. 등록을 지우려면 스크립트에 `-Remove`를 붙인다.
+- 하나만 바로 돌리려면 `npm run update:agy`(또는 `update:codex`, `update:claude`), 떨어진 버전을 다시 시험하려면 뒤에 `-- --retry`를 붙인다.
+- 기록은 `%USERPROFILE%\.vocaloid-company\logs\update.log`, 마지막 시험의 원문은 같은 폴더의 `selftest-<CLI>-<버전>.jsonl`에 있다. 등록을 지우려면 스크립트에 `-Remove`를 붙인다.
 
 ## 웹과 폰에서 쓰기 (Cloudflare Access + Tunnel)
 

@@ -25,6 +25,12 @@ export interface CurrentVersion {
   blocked?: string;
 }
 
+/** 격리가 풀린 버전으로 일을 시작하지 않게 하는 안내. 시험용 드라이버는 부르지 않는다. */
+export function blockedReason(cli: string, worker: string, current: CurrentVersion): string | null {
+  if (current.blocked === undefined) return null;
+  return `${cli} ${current.version}의 격리가 시험에서 풀려 ${worker}을 멈췄습니다(${current.blocked}). 이 일은 다른 공급자에게 맡기고 하루에게 알리세요.`;
+}
+
 export class CliVersions {
   readonly dir: string;
 

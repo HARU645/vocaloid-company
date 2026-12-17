@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
-import { type CliSpec, CliVersions } from "../cli-versions.js";
+import { blockedReason, type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
 import { createUsageReader } from "./protocol.js";
@@ -26,8 +26,8 @@ export class CodexDriver implements WorkerDriver {
 
   constructor(
     protected readonly companyHome: string,
-    /** 테스트에서 가짜 app-server를 띄우려고 바꿔 끼운다 */
-    options: { launch?: LaunchCli } = {},
+    /** 테스트에서 가짜 app-server를 띄우려고 바꿔 끼운다. 자기 시험은 멈춘 버전도 돌려 봐야 풀 수 있다 */
+    private readonly options: { launch?: LaunchCli; ignoreBlock?: boolean } = {},
   ) {
     this.versions = new CliVersions(companyHome, CODEX_CLI);
     this.launch = options.launch ?? launchCli;
@@ -50,6 +50,8 @@ export class CodexDriver implements WorkerDriver {
         ok: false,
         reason: `전용 Codex가 ${this.versions.dir}에 없습니다. PC의 저장소에서 npm run install:codex를 실행하세요.`,
       };
+    const blocked = this.options.ignoreBlock ? null : blockedReason("codex", "Codex 일꾼", use);
+    if (blocked !== null) return { ok: false, reason: blocked };
     const auth = join(this.home, "auth.json");
     if (!(await stat(auth).catch(() => null))?.isFile()) {
       return {

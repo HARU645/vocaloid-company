@@ -1,4 +1,4 @@
-﻿# 린이 쓰는 agy를 하루 한 번 업데이트하는 작업을 등록한다. 관리자 권한은 필요 없다.
+﻿# 일꾼 CLI(agy, codex, claude)를 하루 한 번 업데이트하는 작업을 등록한다. 관리자 권한은 필요 없다.
 #   .\scripts\install-update-task.ps1           매일 06:00. PC가 꺼져 있었으면 켠 뒤에 돈다
 #   .\scripts\install-update-task.ps1 -Remove   등록을 지운다
 param([switch]$Remove)
