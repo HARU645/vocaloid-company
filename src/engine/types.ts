@@ -1,10 +1,10 @@
-// 엔진 인터페이스. Paseo 같은 실제 실행기는 이 뒤에 숨고, 다른 모듈은 이 파일만 안다.
+// MCP 도구와 테스트용 엔진이 공유하는 인터페이스.
 
 import type { NetworkGrant } from "../network/domains.js";
 
 export type { NetworkGrant };
 
-/** 일의 상태. 공급자별 상태 이름은 어댑터가 이 다섯 가지로 바꾼다. */
+/** 지휘자에게 보이는 작업 상태. */
 export type JobState = "running" | "needs_permission" | "done" | "failed" | "cancelled";
 
 /** 공급자가 되는 기능. 지휘자가 steer 같은 요청을 보내기 전에 확인한다. */
@@ -21,12 +21,12 @@ export interface StartJobInput {
   model?: string;
   /** 사고 수준. 생략하면 공급자 기본값 */
   thinking?: string;
-  /** 권한 모드. 생략하면 어댑터가 무인 실행에 맞는 안전한 모드를 고른다 */
+  /** 권한 모드. 생략하면 드라이버의 기본 모드를 쓴다 */
   mode?: string;
   /** 작업 폴더 (절대 경로) */
   cwd: string;
   prompt: string;
-  /** 역할의 기본 지시문. 공급자가 시스템 프롬프트를 받지 못하면 어댑터가 prompt 앞에 붙인다 */
+  /** 역할의 기본 지시문 */
   systemPrompt?: string;
   title?: string;
   /** 열어 줄 도메인. 꺼짐은 { domains: [] }. 공급자가 이 권한을 지킬 수 없으면 start가 invalid_input으로 거절한다 */
@@ -108,14 +108,12 @@ export interface JobStatus {
   /** 답을 기다리는 승인 요청. state가 needs_permission이 아니면 빈 배열 */
   approvals: PendingApproval[];
   capabilities: EngineCapabilities;
-  /** 열어 준 도메인. null은 기록이 없는 일(M4 이전에 맡긴 일) */
-  network: NetworkGrant | null;
-  /** 아래 넷은 엔진이 기록하지 않으면 null */
-  progress: Progress | null;
-  refusals: Refusal[] | null;
-  grants: Grants | null;
+  network: NetworkGrant;
+  progress: Progress;
+  refusals: Refusal[];
+  grants: Grants;
   /** 일꾼이 파일 도구로 고친 파일의 절대 경로. 셸로 고친 파일은 들어가지 않는다 */
-  edited: string[] | null;
+  edited: string[];
 }
 
 export interface JobResult {
@@ -124,15 +122,15 @@ export interface JobResult {
   /** 일꾼의 마지막 답변. 아직 진행 중이거나 중단되었으면 null */
   text: string | null;
   error: string | null;
-  network: NetworkGrant | null;
-  refusals: Refusal[] | null;
+  network: NetworkGrant;
+  refusals: Refusal[];
 }
 
 /** 중단을 요청한 뒤의 실제 상태. 그 사이 일이 끝났으면 done일 수 있다. */
 export interface CancelOutcome {
   state: JobState;
-  /** 중단하면서 버린, 아직 시작하지 않은 지시의 수. 엔진이 모르면 null */
-  droppedInstructions: number | null;
+  /** 중단하면서 버린, 아직 시작하지 않은 지시의 수 */
+  droppedInstructions: number;
 }
 
 export type SteerDelivery = "applied" | "queued";
@@ -152,11 +150,9 @@ export interface Engine {
   cancel(jobId: string): Promise<CancelOutcome>;
   status(jobId: string): Promise<JobStatus>;
   result(jobId: string): Promise<JobResult>;
-  close(): Promise<void>;
 }
 
-export type EngineErrorCode =
-  "engine_unavailable" | "job_not_found" | "invalid_input" | "provider_error";
+export type EngineErrorCode = "engine_unavailable" | "job_not_found" | "invalid_input";
 
 /** 사용자에게 그대로 보이는 오류. message에는 원인과 다음 할 일을 한 문장씩 담는다. */
 export class EngineError extends Error {

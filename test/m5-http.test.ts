@@ -47,7 +47,7 @@ const clientInfo = { name: "m5-test", version: "1.0.0" };
 function fixture() {
   const engine = new FakeEngine();
   const spies = (
-    ["start", "status", "result", "checkMode", "cancel", "steer", "close"] as const
+    ["start", "status", "result", "checkMode", "cancel", "steer", "grant", "answer"] as const
   ).map((name) => vi.spyOn(engine, name));
   const logs: string[] = [];
   const handle = createHttpHandler({

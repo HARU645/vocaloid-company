@@ -82,7 +82,6 @@ describe("approval view", () => {
 
 async function tools() {
   const engine = new FakeEngine();
-  engine.providers.add("gemini");
   const companyHome = await temporaryDir();
   const clock = new FakeClock();
   const call = await connectTools(engine, {

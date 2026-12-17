@@ -36,8 +36,8 @@ export interface WaitOutcome {
     state: JobState;
     text: string | null;
     error: string | null;
-    network: NetworkGrant | null;
-    refusals: Refusal[] | null;
+    network: NetworkGrant;
+    refusals: Refusal[];
   }[];
   needs_attention: { job_id: string; state: "needs_permission"; approvals: ApprovalView[] }[];
   still_running: string[];

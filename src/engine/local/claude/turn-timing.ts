@@ -54,13 +54,11 @@ export class TurnTiming {
       if (pending) return { ms: UNCONFIRMED_MS };
       return { ms: this.followUp ? FOLLOW_UP_MS : 0 };
     }
-    const agents = [...this.tasks.values()].filter((type) => type === "local_agent").length;
-    if (agents === count)
+    if ([...this.tasks.values()].includes("local_agent"))
       return {
         ms: Math.max(0, this.lastMessage + AGENT_IDLE_MS - now),
-        notice: `[1시간 동안 응답이 없는 백그라운드 서브에이전트 ${count}개를 껐습니다]`,
+        notice: `[1시간 동안 응답이 없는 백그라운드 작업 ${count}개를 껐습니다]`,
       };
-    if (agents) return null;
     return {
       ms: Math.max(0, this.lastChange + BACKGROUND_SHELL_MS - now),
       notice: `[끝나지 않은 백그라운드 명령 ${count}개를 껐습니다]`,

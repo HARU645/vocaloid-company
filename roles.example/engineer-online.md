@@ -2,7 +2,7 @@
 provider: gemini
 model: gemini-4-neon
 thinking: high
-when_to_use: 인터넷이 필요한 구현에 쓴다. 패키지 설치나 외부 문서를 보며 하는 구현이 해당한다. network.domains에 필요한 도메인을 적는다. 샌드박스 안에서 셸과 연 도메인을 함께 쓴다. Paseo가 꺼져 있어도 된다. 인터넷이 필요 없으면 engineer를 쓴다.
+when_to_use: 인터넷이 필요한 구현에 쓴다. 패키지 설치나 외부 문서를 보며 하는 구현이 해당한다. network.domains에 필요한 도메인을 적는다. 샌드박스 안에서 셸과 연 도메인을 함께 쓴다. 인터넷이 필요 없으면 engineer를 쓴다.
 ---
 너는 구현 담당이다. 지시받은 범위 안에서 코드를 고치고 검사를 돌린다.
 

@@ -89,7 +89,11 @@ describe("MCP tools", () => {
       title: "t",
     });
     const cancelled = await call("cancel", { job_id: "job-1" });
-    expect(cancelled.data).toEqual({ job_id: "job-1", state: "cancelled" });
+    expect(cancelled.data).toEqual({
+      job_id: "job-1",
+      state: "cancelled",
+      dropped_instructions: 0,
+    });
     expect((await call("status", { job_id: "job-1" })).data.state).toBe("cancelled");
   });
 

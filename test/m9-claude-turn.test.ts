@@ -255,12 +255,19 @@ describe("TurnEvents", () => {
       expect(wait(target)).toBe(0);
     });
 
-    it("서브에이전트만 남으면 1시간 조용할 때 끄고 그렇게 적는다", () => {
-      const target = events(init(), tasks("local_agent"), result("STARTED"));
-      later(BACKGROUND_SHELL_MS * 2);
-      expect(wait(target)).toBe(60 * 60_000 - BACKGROUND_SHELL_MS * 2);
-      expect(target.endPlan()?.notice).toMatch(/껐/);
-    });
+    it.each([["local_agent"], ["local_agent", "local_bash"]])(
+      "서브에이전트가 남으면 마지막 메시지부터 1시간 뒤에 남은 작업을 모두 끈다 (%#)",
+      (...types) => {
+        const target = events(init(), tasks(...types), result("STARTED"));
+        later(BACKGROUND_SHELL_MS * 2);
+        expect(wait(target)).toBe(60 * 60_000 - BACKGROUND_SHELL_MS * 2);
+        later(60 * 60_000 - BACKGROUND_SHELL_MS * 2);
+        expect(wait(target)).toBe(0);
+        expect(target.endPlan()?.notice).toBe(
+          `[1시간 동안 응답이 없는 백그라운드 작업 ${types.length}개를 껐습니다]`,
+        );
+      },
+    );
 
     it("남은 셸은 마지막 result부터 10분까지만 기다리고 끈 개수를 적는다", () => {
       const target = events(init(), tasks("local_bash"));

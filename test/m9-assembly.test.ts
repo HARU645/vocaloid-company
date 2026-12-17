@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -123,21 +122,15 @@ describe("engineFromEnv", () => {
     expect(await engine.checkMode("codex")).toEqual({ ok: true, mode: "auto" });
     expect(await engine.checkMode("claude")).toEqual({ ok: true, mode: "acceptEdits" });
     expect(await engine.checkMode("claude", "bypassPermissions")).toMatchObject({ ok: false });
-    await engine.close();
   });
 
-  // Paseo 어댑터를 지운 뒤(명세 9절)부터 돈다. 그 전에는 옛 ID가 Paseo로 간다.
-  it.skipIf(existsSync(join("src", "engine", "paseo")))(
-    "answers an old Paseo ID itself",
-    async () => {
-      const { engine } = await fromEnv();
-      await expect(engine.status("3f2a9c1e-old")).rejects.toMatchObject({
-        code: "job_not_found",
-        message: expect.stringContaining("Paseo로 맡긴 옛 작업"),
-      });
-      await engine.close();
-    },
-  );
+  it("answers an old Paseo ID itself", async () => {
+    const { engine } = await fromEnv();
+    await expect(engine.status("3f2a9c1e-old")).rejects.toMatchObject({
+      code: "job_not_found",
+      message: expect.stringContaining("Paseo로 맡긴 옛 작업"),
+    });
+  });
 });
 
 describe("folders opened for writing around the server's own code", () => {

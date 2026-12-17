@@ -1,10 +1,7 @@
 // SDK가 준 메시지를 모아 진행 상황, 고친 파일, 결과로 바꾸고 입력을 언제 닫을지 정한다. 프로세스를 모르는 순수한 기록이다.
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Progress } from "../../types.js";
-
 import { TurnTiming } from "./turn-timing.js";
-
-export { BACKGROUND_SHELL_MS, FOLLOW_UP_MS, UNCONFIRMED_MS } from "./turn-timing.js";
 
 export type ClaudeResult = { ok: true; text: string } | { ok: false; error: string; text?: string };
 
@@ -82,10 +79,6 @@ export class TurnEvents {
 
   endPlan() {
     return this.timing.plan(Date.parse(this.now()), this.main !== null, this.pending.size > 0);
-  }
-
-  quietMs(): number | null {
-    return this.endPlan()?.ms ?? null;
   }
 
   unconfirmed(): string[] {

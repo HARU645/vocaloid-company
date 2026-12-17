@@ -20,7 +20,6 @@ import {
 import type { WorkerDriver } from "./driver.js";
 import {
   COMPANY_HOME_ENV,
-  isLocalJobId,
   isMissing,
   type JobRecord,
   type JobStateFile,
@@ -221,8 +220,6 @@ export class LocalEngine implements Engine {
     };
   }
 
-  async close(): Promise<void> {}
-
   private async send(jobId: string, text: string, grants?: Grants): Promise<string> {
     const name = await this.store.addPrompt(jobId, text, grants).catch((error: unknown) => {
       throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
@@ -311,7 +308,7 @@ function pause(deadline: number): Promise<void> {
 }
 
 function notFound(jobId: string): EngineError {
-  if (!isLocalJobId(jobId)) {
+  if (!jobId.startsWith("vc-")) {
     return new EngineError(
       "job_not_found",
       `작업 "${jobId}"는 Paseo로 맡긴 옛 작업이라 볼 수 없습니다. 같은 일을 새로 맡기세요.`,

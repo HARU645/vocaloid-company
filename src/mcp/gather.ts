@@ -29,8 +29,8 @@ export interface GatherOutcome {
     model: string | null;
     state: JobState;
     findings: number | null;
-    network: NetworkGrant | null;
-    refusals: Refusal[] | null;
+    network: NetworkGrant;
+    refusals: Refusal[];
   }[];
   groups: {
     file: string | null;
@@ -60,8 +60,8 @@ export interface GatherOutcome {
 type Unknown = GatherOutcome["unknown"][number];
 
 type Collected =
-  | { kind: "parsed"; findings: Finding[]; refusals: Refusal[] | null }
-  | { kind: "unparsed"; reason: string; text: string; refusals: Refusal[] | null }
+  | { kind: "parsed"; findings: Finding[]; refusals: Refusal[] }
+  | { kind: "unparsed"; reason: string; text: string; refusals: Refusal[] }
   | { kind: "not_done"; state: "failed" | "cancelled"; error: string | null }
   | { kind: "gone" }
   | { kind: "open"; state: "running" }

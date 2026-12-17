@@ -78,11 +78,6 @@ export function newJobId(): string {
   return `vc-${randomUUID()}`;
 }
 
-/** "vc-"로 시작하면 자체 엔진의 ID로 본다. 형식이 틀린 ID도 이쪽에서 "없는 작업"으로 답한다. */
-export function isLocalJobId(jobId: string): boolean {
-  return jobId.startsWith("vc-");
-}
-
 let sequence = 0;
 
 export class JobStore {

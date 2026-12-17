@@ -34,7 +34,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
           capabilities: { live_steer: s.capabilities.liveSteer, cancel: s.capabilities.cancel },
           network: s.network,
           approvals: s.approvals.map(approvalView),
-          progress: s.progress && {
+          progress: {
             last_tool: s.progress.lastTool,
             tool_calls: s.progress.toolCalls,
             last_activity_at: s.progress.lastActivityAt,
@@ -102,7 +102,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
         return {
           job_id,
           state,
-          ...(droppedInstructions !== null ? { dropped_instructions: droppedInstructions } : {}),
+          dropped_instructions: droppedInstructions,
         };
       }),
   );
