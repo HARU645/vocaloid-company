@@ -216,6 +216,7 @@ async function simulate(input: TurnInput, fault?: Fault): Promise<TurnOutcome> {
 function run(fault?: Fault) {
   const driver: WorkerDriver = {
     provider: "gemini",
+    liveSteer: false,
     check: async () => ({ ok: true, version }),
     checkMode: () => ({ ok: true, mode: "sandbox" }),
     checkWorkspace: async () => null,

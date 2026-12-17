@@ -1,18 +1,25 @@
 // 실행기. 작업 하나의 잠금을 잡고, 쌓인 지시를 턴으로 돌리고, 결과를 state.json에 남긴다.
 import { mergeGrants } from "../grants.js";
 import type { Grants } from "../types.js";
-import type { WorkerDriver } from "./driver.js";
+import { APPROVAL_TIMEOUT_MS, ApprovalDesk } from "./approval-desk.js";
+import type { TurnOutcome, WorkerDriver } from "./driver.js";
+import { InboxWatcher } from "./inbox-watcher.js";
 import type { InboxEntry, JobRecord, JobStateFile, JobStore } from "./job-store.js";
 import { acquireLock } from "./lock.js";
+import { StateWriter } from "./state-writer.js";
 
 export const INTERRUPTED_MESSAGE =
   "PC가 꺼졌거나 실행기가 멈췄습니다. 작업 폴더의 변경을 확인한 뒤 steer로 이어서 시키세요.";
 
-const CANCEL_POLL_MS = 300;
-const PROGRESS_WRITE_MS = 1000;
+const POLL_MS = 300;
+const UNCERTAIN_NOTICE =
+  "[아래 지시는 앞 턴에 이미 전달됐을 수 있습니다. 대화에 있고 처리했으면 다시 하지 말고 남은 일만 하세요.]";
 
 export interface RunnerOptions {
-  cancelPollMs?: number;
+  /** inbox를 들여다보는 간격 */
+  pollMs?: number;
+  /** 승인 요청에 답이 없을 때 거절하기까지의 시간. 생략하면 1시간 */
+  approvalTimeoutMs?: number;
 }
 
 export async function runJob(
@@ -28,8 +35,9 @@ export async function runJob(
     if (!lock) return;
     try {
       await recover(store, job);
-      while (await runNextTurn(store, job, drivers, options)) {
-        // 쌓인 지시가 없어질 때까지 돈다.
+      let continuing = false;
+      while (await runNextTurn(store, job, drivers, options, continuing)) {
+        continuing = true;
       }
     } finally {
       await lock.release();
@@ -50,6 +58,10 @@ export function initialState(job: JobRecord): JobStateFile {
     grants: job.grants,
     edited: [],
     taken: [],
+    approvals: [],
+    decisions: [],
+    delivered: [],
+    uncertain: [],
     droppedInstructions: 0,
     updatedAt: new Date().toISOString(),
   };
@@ -64,6 +76,7 @@ async function recover(store: JobStore, job: JobRecord): Promise<void> {
       ...state,
       state: "failed",
       error: INTERRUPTED_MESSAGE,
+      approvals: [],
       updatedAt: new Date().toISOString(),
     });
   }
@@ -76,15 +89,31 @@ async function runNextTurn(
   job: JobRecord,
   drivers: readonly WorkerDriver[],
   options: RunnerOptions,
+  continuing: boolean,
 ): Promise<boolean> {
   const previous = (await store.readState(job.id)) ?? initialState(job);
-  const prompts = await applyCancels(store, job, previous, await store.inbox(job.id));
+  const entries = await store.inbox(job.id);
+  const prompts = await applyCancels(store, job, previous, entries);
+  await archiveAnswers(store, job.id, entries);
   if (prompts.length === 0) return false;
 
-  const texts = await Promise.all(prompts.map((name) => store.readPrompt(job.id, name)));
+  const texts = await Promise.all(
+    prompts.map(async (name) => {
+      const text = await store.readPrompt(job.id, name);
+      return previous.uncertain?.includes(name) ? `${UNCERTAIN_NOTICE}\n${text}` : text;
+    }),
+  );
   const added = await Promise.all(prompts.map((name) => store.readGrants(job.id, name)));
+  const keepAnswer = continuing && previous.state === "done";
+  // 서버가 다음에 조회하기 전에 턴이 바뀌어도 방금 보낸 답과 지시를 확인할 수 있어야 한다.
+  const decisionsBefore = continuing ? (previous.decisions ?? []) : [];
+  const deliveredBefore = continuing ? (previous.delivered ?? []) : [];
   const state: JobStateFile = {
     ...initialState(job),
+    text: keepAnswer ? previous.text : null,
+    refusals: keepAnswer ? previous.refusals : [],
+    decisions: decisionsBefore,
+    delivered: deliveredBefore,
     conversationId: previous.conversationId,
     grants: added.reduce<Grants>((all, g) => (g ? mergeGrants(all, g) : all), previous.grants),
     edited: previous.edited ?? [],
@@ -93,64 +122,107 @@ async function runNextTurn(
   await store.writeState(job.id, state);
 
   const controller = new AbortController();
-  const watcher = watchCancel(store, job.id, prompts, controller, options.cancelPollMs);
-  const progress = progressWriter(store, job.id, state);
+  const writer = new StateWriter(store, job.id, state);
+  const desk = new ApprovalDesk({
+    timeoutMs: options.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
+    save: (approvals, decisions) =>
+      writer.update({ approvals, decisions: [...decisionsBefore, ...decisions] }),
+  });
+  const watcher = new InboxWatcher({
+    store,
+    jobId: job.id,
+    initial: prompts,
+    pollMs: options.pollMs ?? POLL_MS,
+    desk,
+    saveTaken: (taken) => writer.update({ taken }),
+    saveDelivered: (delivered) => writer.update({ delivered: [...deliveredBefore, ...delivered] }),
+    onCancel: () => {
+      desk.close();
+      controller.abort();
+    },
+  });
+  watcher.start();
   let events: Promise<void> = Promise.resolve();
-  let final: JobStateFile;
+  let outcome: TurnOutcome;
   try {
     const driver = drivers.find((d) => d.provider === job.provider);
     if (!driver) throw new Error(`공급자 "${job.provider}"의 드라이버가 없습니다`);
-    const outcome = await driver.runTurn({
+    outcome = await driver.runTurn({
       job,
       prompt: texts.join("\n\n"),
       conversationId: state.conversationId,
       grants: state.grants,
       signal: controller.signal,
-      onProgress: progress.push,
-      onConversation: (id) => {
-        state.conversationId = id;
-        progress.save();
+      requestApproval: (request) => desk.request(request),
+      onSteerable: (steer) => watcher.setSteer(steer),
+      onProgress: (progress) => writer.progress(progress),
+      onConversation: (conversationId) => {
+        void writer.update({ conversationId }).catch(() => undefined);
       },
       onRaw: (line) => {
         // 기록이 실패해도 일은 계속한다.
         events = events.then(() => store.appendEvent(job.id, line)).catch(() => undefined);
       },
     });
-    final = {
-      ...state,
-      state: outcome.outcome,
-      conversationId: outcome.conversationId ?? state.conversationId,
-      text: outcome.text,
-      error: outcome.error,
-      refusals: outcome.refusals,
-      edited: [...new Set([...(state.edited ?? []), ...(outcome.edited ?? [])])],
-    };
   } catch (error) {
-    final = {
-      ...state,
-      state: "failed",
+    outcome = {
+      outcome: "failed",
+      text: null,
+      conversationId: null,
+      refusals: [],
       error: `실행기에서 오류가 났습니다: ${error instanceof Error ? error.message : String(error)}. steer로 다시 시켜 보고, 반복되면 하루에게 알리세요.`,
     };
   }
-  watcher.stop();
-  // 진행 상황의 남은 쓰기가 최종 상태를 덮지 않게 기다린다.
-  final.progress = await progress.stop();
+  await watcher.stop();
+  desk.close();
+  const latest = await writer.stop();
   await events;
+
+  const final = finishTurn(latest, outcome, watcher.taken, desk.refusals);
+  final.delivered = [...deliveredBefore, ...watcher.delivered];
   if (final.state === "cancelled") {
     // 중단보다 먼저 쌓인 지시도 함께 버린다. 중단 뒤에 온 지시는 다음 턴에서 돈다.
     const now = await store.inbox(job.id);
     const cancels = now.filter((e) => e.kind === "cancel").map((e) => e.name);
     const lastCancel = cancels.at(-1) ?? "";
     const dropped = now
-      .filter((e) => e.kind === "prompt" && !prompts.includes(e.name) && e.name < lastCancel)
+      .filter((e) => e.kind === "prompt" && !final.taken.includes(e.name) && e.name < lastCancel)
       .map((e) => e.name);
     final.droppedInstructions = dropped.length;
-    final.taken = [...prompts, ...dropped, ...cancels];
+    final.taken.push(...dropped, ...cancels);
   }
   final.updatedAt = new Date().toISOString();
   await store.writeState(job.id, final);
   await store.archive(job.id, final.taken);
+  await archiveAnswers(store, job.id, await store.inbox(job.id));
   return true;
+}
+
+function finishTurn(
+  latest: JobStateFile,
+  outcome: TurnOutcome,
+  taken: readonly string[],
+  refusals: TurnOutcome["refusals"],
+): JobStateFile {
+  const uncertain =
+    outcome.outcome === "cancelled"
+      ? []
+      : taken.filter((name) => outcome.unconfirmed?.includes(name));
+  return {
+    ...latest,
+    state: outcome.outcome,
+    conversationId: outcome.conversationId ?? latest.conversationId,
+    text:
+      latest.text && outcome.text
+        ? `${latest.text}\n\n---\n\n${outcome.text}`
+        : latest.text || outcome.text,
+    error: outcome.error,
+    refusals: [...latest.refusals, ...outcome.refusals, ...refusals],
+    edited: [...new Set([...(latest.edited ?? []), ...(outcome.edited ?? [])])],
+    approvals: [],
+    uncertain,
+    taken: taken.filter((name) => !uncertain.includes(name)),
+  };
 }
 
 /** 시작 전에 온 중단 요청을 처리하고 돌릴 지시만 남긴다. */
@@ -179,48 +251,11 @@ async function applyCancels(
   return prompts.filter((name) => name > lastCancel);
 }
 
-function watchCancel(
+async function archiveAnswers(
   store: JobStore,
   jobId: string,
-  taken: readonly string[],
-  controller: AbortController,
-  pollMs = CANCEL_POLL_MS,
-): { stop(): void } {
-  const newest = taken.at(-1) ?? "";
-  const timer = setInterval(() => {
-    store
-      .inbox(jobId)
-      .then((entries) => {
-        if (entries.some((e) => e.kind === "cancel" && e.name > newest)) controller.abort();
-      })
-      .catch(() => undefined);
-  }, pollMs);
-  return { stop: () => clearInterval(timer) };
-}
-
-/** 진행 상황은 자주 바뀌므로 모아서 쓴다. */
-function progressWriter(store: JobStore, jobId: string, state: JobStateFile) {
-  let latest = state.progress;
-  let writing: Promise<void> = Promise.resolve();
-  let timer: NodeJS.Timeout | null = null;
-  const flush = () => {
-    timer = null;
-    const snapshot = { ...state, progress: latest, updatedAt: new Date().toISOString() };
-    writing = writing.then(() => store.writeState(jobId, snapshot)).catch(() => undefined);
-  };
-  return {
-    push: (progress: JobStateFile["progress"]) => {
-      latest = progress;
-      timer ??= setTimeout(flush, PROGRESS_WRITE_MS);
-    },
-    save: () => {
-      if (timer) clearTimeout(timer);
-      flush();
-    },
-    stop: async () => {
-      if (timer) clearTimeout(timer);
-      await writing;
-      return latest;
-    },
-  };
+  entries: readonly InboxEntry[],
+): Promise<void> {
+  const answers = entries.filter((entry) => entry.kind === "answer").map((entry) => entry.name);
+  if (answers.length) await store.archive(jobId, answers);
 }

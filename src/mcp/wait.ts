@@ -3,9 +3,11 @@ import {
   type Engine,
   EngineError,
   type JobState,
+  type JobStatus,
   type NetworkGrant,
   type Refusal,
 } from "../engine/types.js";
+import { type ApprovalView, approvalView } from "./approvals.js";
 import { errorPayload } from "./tool-result.js";
 
 export const WAIT_MAX_ENV = "VOCALOID_WAIT_MAX_SECONDS";
@@ -34,10 +36,10 @@ export interface WaitOutcome {
     state: JobState;
     text: string | null;
     error: string | null;
-    network: NetworkGrant | null;
-    refusals: Refusal[] | null;
+    network: NetworkGrant;
+    refusals: Refusal[];
   }[];
-  needs_attention: { job_id: string; state: "needs_permission" }[];
+  needs_attention: { job_id: string; state: "needs_permission"; approvals: ApprovalView[] }[];
   still_running: string[];
   unknown: { job_id: string; error: string; message: string }[];
   /** 상태나 결과를 읽지 못한 일. 일이 없다는 뜻이 아니다 */
@@ -66,7 +68,6 @@ export async function waitForJobs(
   const deadline = clock.now() + options.timeoutMs;
   const unknown: WaitOutcome["unknown"] = [];
   const unavailable: WaitOutcome["unavailable"] = [];
-  // 엔진이 여럿이라 하나가 꺼져도 다른 엔진의 일은 계속 기다린다.
   const setAside = (jobId: string, error: unknown) => {
     if (!(error instanceof EngineError)) throw error;
     const list = error.code === "job_not_found" ? unknown : unavailable;
@@ -78,36 +79,31 @@ export async function waitForJobs(
     const states = await Promise.all(
       pending.map(async (jobId) => {
         try {
-          const status = await engine.status(jobId);
-          return { jobId, state: status.state, network: status.network, refusals: status.refusals };
+          return await engine.status(jobId);
         } catch (error) {
           setAside(jobId, error);
-          return { jobId, state: null, network: null, refusals: null };
+          return null;
         }
       }),
     );
-    const known = states.filter((s): s is typeof s & { state: JobState } => s.state !== null);
+    const known = states.filter((s) => s !== null);
     const terminal = known.filter((s) => TERMINAL.has(s.state));
-    const attention = known.filter((s) => s.state === "needs_permission");
+    const attention: Pick<JobStatus, "jobId" | "approvals">[] = known.filter(
+      (s) => s.state === "needs_permission",
+    );
     const running = known.filter((s) => s.state === "running").map((s) => s.jobId);
 
     const timedOut = clock.now() >= deadline;
     if (terminal.length > 0 || attention.length > 0 || running.length === 0 || timedOut) {
       const results = await Promise.all(
-        terminal.map(async ({ jobId, state, network, refusals }) => {
-          if (state === "cancelled") {
-            return { job_id: jobId, state, text: null, error: null, network, refusals };
-          }
+        terminal.map(async ({ jobId }) => {
           try {
-            const r = await engine.result(jobId);
-            return {
-              job_id: jobId,
-              state: r.state,
-              text: r.text,
-              error: r.error,
-              network: r.network,
-              refusals: r.refusals,
-            };
+            const { state, text, error, network, refusals } = await engine.result(jobId);
+            if (state === "needs_permission") {
+              const { approvals } = await engine.status(jobId);
+              return { jobId, approvals };
+            }
+            return { job_id: jobId, state, text, error, network, refusals };
           } catch (error) {
             setAside(jobId, error);
             return null;
@@ -116,19 +112,24 @@ export async function waitForJobs(
       );
       // status와 result 사이에 steer로 다시 돌기 시작한 일은 result의 상태로 다시 나눈다.
       const settled = results.filter((r): r is NonNullable<typeof r> => r !== null);
-      const finished = settled.filter((r) => TERMINAL.has(r.state));
-      const reattention = settled.filter((r) => r.state === "needs_permission");
-      const rerunning = settled.filter((r) => r.state === "running").map((r) => r.job_id);
+      const finished: WaitOutcome["finished"] = [];
+      for (const r of settled) {
+        if (r.approvals) attention.push(r);
+        else if (r.state === "running") running.push(r.job_id);
+        else finished.push(r);
+      }
       return {
         finished,
-        needs_attention: [
-          ...attention.map((s) => s.jobId),
-          ...reattention.map((r) => r.job_id),
-        ].map((job_id) => ({ job_id, state: "needs_permission" as const })),
-        still_running: [...running, ...rerunning],
+        needs_attention: attention.map((s) => ({
+          job_id: s.jobId,
+          state: "needs_permission",
+          approvals: s.approvals.map(approvalView),
+        })),
+        still_running: running,
         unknown,
         unavailable,
-        timed_out: finished.length === 0 && attention.length === 0 && running.length > 0,
+        timed_out:
+          timedOut && finished.length === 0 && attention.length === 0 && running.length > 0,
       };
     }
     pending = running;

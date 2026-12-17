@@ -10,11 +10,13 @@ export const networkInput = z
     domains: z
       .array(z.string())
       // 개수 상한은 parseDomains가 정규화 뒤에 검사한다. 스키마에서 걸면 assign_many 전체가 실패한다.
-      .describe(`열어 줄 도메인 이름 목록. 최대 ${MAX_DOMAINS}개. 빈 배열이면 인터넷 꺼짐`),
+      .describe(
+        `열어 줄 도메인 이름 목록. 최대 ${MAX_DOMAINS}개. 빈 배열이면 도메인을 열지 않는다`,
+      ),
   })
   .optional()
   .describe(
-    "일꾼에게 열어 줄 인터넷. 생략하면 웹 읽기 도구 꺼짐. 도메인 이름만(예: docs.python.org). 와일드카드·IP·웹 전체는 거절. claude는 웹 읽기 도구로만 열리고 그 작업에서는 셸 명령을 쓸 수 없다. gemini는 샌드박스 안 셸에서 그 도메인과 하위 도메인이 열린다(패키지 설치 등). codex에는 열 수 없다",
+    "docs.python.org처럼 도메인 이름만 넣는다. 와일드카드와 IP는 쓸 수 없다. claude는 지정한 호스트만 웹 도구로 읽고 셸을 쓸 수 없다. gemini는 샌드박스 안의 셸에서 하위 도메인까지 접근한다. codex는 도메인을 받지 않는다.",
   );
 
 export const assignItemShape = {
@@ -41,7 +43,7 @@ export const assignItemShape = {
     .min(1)
     .optional()
     .describe(
-      "권한 모드 ID. 넣으면 역할의 값보다 우선한다. 생략하면 파일 수정은 되고 위험 단계는 아닌 모드를 고른다. 위험 단계 모드는 거절된다",
+      "권한 모드는 보통 생략한다. 역할의 설정을 바꾸려면 codex는 auto, claude는 acceptEdits, gemini는 sandbox를 넣는다.",
     ),
   title: z.string().min(1).max(80).optional().describe("작업을 구분할 짧은 제목"),
   network: networkInput,

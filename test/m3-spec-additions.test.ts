@@ -81,8 +81,8 @@ describe("gather", () => {
         state,
         text: null,
         error,
-        network: null,
-        refusals: null,
+        network: { domains: [] },
+        refusals: [],
       });
 
       expect(await call("gather", { job_ids: [jobId] })).toMatchObject({

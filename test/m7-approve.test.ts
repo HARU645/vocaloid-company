@@ -12,8 +12,6 @@ import type { TurnOutcome, WorkerDriver } from "../src/engine/local/driver.js";
 import { JobStore } from "../src/engine/local/job-store.js";
 import { LocalEngine } from "../src/engine/local/local-engine.js";
 import { runJob } from "../src/engine/local/runner.js";
-import { PaseoEngine } from "../src/engine/paseo/paseo-engine.js";
-import { RouterEngine } from "../src/engine/router.js";
 import type { Grants } from "../src/engine/types.js";
 import { FakeEngine } from "./fake-engine.js";
 import { connectTools, temporaryDir } from "./m2-fixtures.js";
@@ -38,7 +36,6 @@ describe("approve", () => {
 
   beforeEach(async () => {
     engine = new FakeEngine();
-    engine.providers.add("gemini");
     const started = await engine.start({
       provider: "gemini",
       cwd,
@@ -48,19 +45,6 @@ describe("approve", () => {
     job_id = started.jobId;
     engine.finish(job_id, "완료");
     call = await connectTools(engine, { companyHome });
-  });
-
-  it("reports null edits for a Paseo job", async () => {
-    const { jobId } = await engine.start({
-      provider: "claude",
-      cwd,
-      prompt: "test",
-      network: { domains: [] },
-    });
-    expect(await call("status", { job_id: jobId })).toMatchObject({
-      isError: false,
-      data: { edited: null },
-    });
   });
 
   it("passes real paths, normalized domains and text to grant", async () => {
@@ -144,22 +128,6 @@ describe("approve", () => {
     }
     expect(sensitiveReason(join(home, "projects"), home)).toBeNull();
   });
-
-  it.each(["codex", "claude"])("rejects %s jobs without contacting Paseo", async (provider) => {
-    const router = new RouterEngine({
-      local: engine,
-      localProviders: ["gemini"],
-      fallback: new PaseoEngine({ url: "ws://127.0.0.1:1/ws" }),
-    });
-    const tools = await connectTools(router, { companyHome });
-    expect(
-      await tools("approve", { job_id: `${provider}-job`, domains: ["example.org"] }),
-    ).toMatchObject({
-      isError: true,
-      data: { error: "invalid_input" },
-    });
-    expect(engine.grantCalls).toEqual([]);
-  });
 });
 
 it("merges by path and domain, retaining the strongest access", () => {
@@ -210,6 +178,7 @@ describe("approval across turns", () => {
     store = new JobStore(companyHome);
     driver = {
       provider: "gemini",
+      liveSteer: false,
       check: async () => ({ ok: true, version: "1.5.0" }),
       checkMode: () => ({ ok: true, mode: "sandbox" }),
       checkWorkspace: async () => null,

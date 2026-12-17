@@ -14,8 +14,9 @@ import {
   type Severity,
   type WorkerReport,
 } from "../review/findings.js";
+import { approvalView } from "./approvals.js";
 import { errorPayload } from "./tool-result.js";
-import type { WaitOptions } from "./wait.js";
+import type { WaitOptions, WaitOutcome } from "./wait.js";
 
 export const UNPARSED_TEXT_LIMIT = 4000;
 const TRUNCATED_MARK = "…(잘림)";
@@ -28,8 +29,8 @@ export interface GatherOutcome {
     model: string | null;
     state: JobState;
     findings: number | null;
-    network: NetworkGrant | null;
-    refusals: Refusal[] | null;
+    network: NetworkGrant;
+    refusals: Refusal[];
   }[];
   groups: {
     file: string | null;
@@ -49,7 +50,7 @@ export interface GatherOutcome {
   }[];
   unparsed: { job_id: string; reason: string; text: string }[];
   not_done: { job_id: string; state: "failed" | "cancelled"; error: string | null }[];
-  needs_attention: { job_id: string; state: "needs_permission" }[];
+  needs_attention: WaitOutcome["needs_attention"];
   still_running: string[];
   unknown: { job_id: string; error: string; message: string }[];
   /** 상태나 결과를 읽지 못한 일. 일이 없다는 뜻이 아니다 */
@@ -59,11 +60,12 @@ export interface GatherOutcome {
 type Unknown = GatherOutcome["unknown"][number];
 
 type Collected =
-  | { kind: "parsed"; findings: Finding[]; refusals: Refusal[] | null }
-  | { kind: "unparsed"; reason: string; text: string; refusals: Refusal[] | null }
+  | { kind: "parsed"; findings: Finding[]; refusals: Refusal[] }
+  | { kind: "unparsed"; reason: string; text: string; refusals: Refusal[] }
   | { kind: "not_done"; state: "failed" | "cancelled"; error: string | null }
   | { kind: "gone" }
-  | { kind: "open"; state: "running" | "needs_permission" };
+  | { kind: "open"; state: "running" }
+  | { kind: "open"; state: "needs_permission"; approvals: JobStatus["approvals"] };
 
 function clip(text: string): string {
   if (text.length <= UNPARSED_TEXT_LIMIT) return text;
@@ -85,7 +87,6 @@ export async function gatherFindings(
   const statuses = new Map<string, JobStatus>();
   const unknownById = new Map<string, Unknown>();
   const unavailableById = new Map<string, Unknown>();
-  // 엔진이 여럿이라 하나가 꺼져도 다른 엔진의 일은 계속 모은다.
   const setAside = (jobId: string, error: unknown) => {
     if (!(error instanceof EngineError)) throw error;
     const byId = error.code === "job_not_found" ? unknownById : unavailableById;
@@ -108,7 +109,7 @@ export async function gatherFindings(
       if (p.status !== null) statuses.set(p.jobId, p.status);
       else statuses.delete(p.jobId);
     }
-    // 승인 대기 중인 일도 계속 읽는다. 하루가 승인하면 다시 running이 되기 때문이다.
+    // 다른 연결에서 승인하면 다시 running이 되므로 승인 대기 중인 일도 계속 읽는다.
     pending = ids.filter((id) => {
       const state = statuses.get(id)?.state;
       return state === "running" || state === "needs_permission";
@@ -124,7 +125,10 @@ export async function gatherFindings(
   });
   const collected = await Promise.all(
     known.map(async (status): Promise<Collected> => {
-      if (status.state === "running" || status.state === "needs_permission") {
+      if (status.state === "needs_permission") {
+        return { kind: "open", state: status.state, approvals: status.approvals };
+      }
+      if (status.state === "running") {
         return { kind: "open", state: status.state };
       }
       if (status.state === "cancelled") {
@@ -133,7 +137,11 @@ export async function gatherFindings(
       try {
         const result = await engine.result(status.jobId);
         // 먼저 끝난 일은 다른 일을 기다리는 동안 다시 읽지 않는다. 그 사이 steer로 다시 돌기 시작했을 수 있어 result의 상태를 따른다.
-        if (result.state === "running" || result.state === "needs_permission") {
+        if (result.state === "needs_permission") {
+          const { approvals } = await engine.status(status.jobId);
+          return { kind: "open", state: result.state, approvals };
+        }
+        if (result.state === "running") {
           return { kind: "open", state: result.state };
         }
         if (result.state === "failed" || result.state === "cancelled") {
@@ -192,7 +200,11 @@ export async function gatherFindings(
     } else if (c.kind === "not_done") {
       outcome.not_done.push({ job_id: jobId, state: c.state, error: c.error });
     } else if (c.state === "needs_permission") {
-      outcome.needs_attention.push({ job_id: jobId, state: "needs_permission" });
+      outcome.needs_attention.push({
+        job_id: jobId,
+        state: c.state,
+        approvals: c.approvals.map(approvalView),
+      });
     } else {
       outcome.still_running.push(jobId);
     }

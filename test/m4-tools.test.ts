@@ -161,28 +161,30 @@ describe("assign_same", () => {
   });
 });
 
-it("6.2·7절: roles는 Gemini 역할만 invalid로 옮긴다", async () => {
-  await role("gemini", "antigravity");
+it("roles는 Gemini와 Claude 역할을 모두 표시한다", async () => {
+  await role("gemini", "gemini");
   await role("reader", "claude");
   expect(await call("roles", {})).toMatchObject({
     isError: false,
     data: {
-      roles: [{ name: "reader", provider: "claude" }],
-      invalid: [{ file: "gemini.md", reason: expect.stringMatching(/\S/) }],
+      roles: [
+        { name: "gemini", provider: "gemini" },
+        { name: "reader", provider: "claude" },
+      ],
+      invalid: [],
     },
   });
 });
 
 describe("작업별 network 출력", () => {
-  async function finished(network: NetworkGrant | null) {
-    const { jobId } = await engine.start({ ...claude, network: network ?? offline });
-    if (network === null) engine.markLegacy(jobId);
+  async function finished(network: NetworkGrant) {
+    const { jobId } = await engine.start({ ...claude, network });
     engine.finish(jobId, "```findings\n[]\n```");
     return { job_id: jobId, network };
   }
 
-  it.each(["status", "result"])("5절: %s는 도메인·꺼짐·기록 없음을 구분한다", async (tool) => {
-    for (const network of [online, offline, null]) {
+  it.each(["status", "result"])("5절: %s는 도메인 지정과 꺼짐을 구분한다", async (tool) => {
+    for (const network of [online, offline]) {
       const expected = await finished(network);
       expect(await call(tool, { job_id: expected.job_id })).toMatchObject({
         isError: false,
@@ -194,8 +196,8 @@ describe("작업별 network 출력", () => {
   it.each([
     ["wait", "finished"],
     ["gather", "workers"],
-  ])("5절: %s의 %s는 추가 조회 없이 작업마다 network와 null을 보존한다", async (tool, field) => {
-    const jobs = [await finished(online), await finished(null), await finished(offline)];
+  ])("5절: %s의 %s는 추가 조회 없이 작업마다 network를 보존한다", async (tool, field) => {
+    const jobs = [await finished(online), await finished(offline)];
     const result = vi.spyOn(engine, "result");
     const response = await call(tool, { job_ids: jobs.map((job) => job.job_id) });
     expect(response.isError).toBe(false);
@@ -224,7 +226,7 @@ describe("작업별 network 출력", () => {
 
   it("5절: gather는 아직 실행 중인 일꾼의 network도 표시한다", async () => {
     const { jobId } = await engine.start({ ...claude, network: online });
-    const done = await finished(null);
+    const done = await finished(offline);
     const response = await call("gather", { job_ids: [jobId, done.job_id], timeout_seconds: 1 });
     expect(response.isError).toBe(false);
     expect(response.data?.workers).toContainEqual(

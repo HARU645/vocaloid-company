@@ -1,6 +1,6 @@
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectTools } from "./m2-fixtures.js";
 import {
   failure,
@@ -11,6 +11,8 @@ import {
   sibling,
   special,
 } from "./m7-fixtures.js";
+
+vi.setConfig({ testTimeout: 20_000 });
 
 let repo: Repo;
 

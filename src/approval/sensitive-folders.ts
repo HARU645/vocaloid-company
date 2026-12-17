@@ -1,4 +1,5 @@
 // 열기 전에 하루에게 물어야 하는 폴더. 나머지 판단은 지휘자에게 맡긴다.
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse } from "node:path";
 import { isInside } from "../paths.js";
@@ -30,13 +31,25 @@ const PRIVATE = [
   "AppData/Local/BraveSoftware",
 ];
 
-/** 하루에게 물어야 하는 이유. 물을 필요가 없으면 null. folder는 실제 경로(realpath)여야 한다. */
+function actual(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** 홈의 짧은 이름과 민감 폴더 링크를 모두 고려한다. 대상 파일은 아직 없을 수 있다. */
 export function sensitiveReason(folder: string, home: string = homedir()): string | null {
   if (parse(folder).root === folder) return "드라이브 전체";
-  if (isInside(folder, home)) return "사용자 폴더 전체";
+  const homes = new Set([home, actual(home)]);
+  for (const root of homes) {
+    if (isInside(folder, root)) return "사용자 폴더 전체";
+  }
   for (const name of PRIVATE) {
     const secret = join(home, name);
-    if (isInside(secret, folder) || isInside(folder, secret)) {
+    const locations = [actual(secret), ...Array.from(homes, (root) => join(root, name))];
+    if (locations.some((dir) => isInside(dir, folder) || isInside(folder, dir))) {
       return `로그인 정보나 개인 기록이 있는 폴더(${secret})`;
     }
   }

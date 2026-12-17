@@ -1,4 +1,6 @@
 import {
+  type AnswerOutcome,
+  type ApprovalAnswer,
   type CancelOutcome,
   type Engine,
   EngineError,
@@ -7,25 +9,25 @@ import {
   type JobState,
   type JobStatus,
   type ModeCheck,
-  type NetworkGrant,
+  type PendingApproval,
   type StartJobInput,
 } from "../src/engine/types.js";
 
 interface FakeJob {
   input: StartJobInput;
-  network: NetworkGrant | null;
   state: JobState;
   text: string | null;
   error: string | null;
   steers: string[];
+  approvals: PendingApproval[];
 }
 
 /** 테스트용 엔진. finish(), fail(), setState()로 일의 상태를 바꾼다. */
 export class FakeEngine implements Engine {
   readonly jobs = new Map<string, FakeJob>();
   readonly grantCalls: { jobId: string; grants: Grants; text: string }[] = [];
-  readonly providers = new Set(["codex", "claude", "antigravity"]);
-  // 실제 어댑터의 chooseMode처럼, 역할에서 왔든 입력에서 왔든 위험 단계 모드는 start에서 거절한다.
+  readonly answerCalls: { jobId: string; answer: ApprovalAnswer }[] = [];
+  readonly providers = new Set(["codex", "claude", "gemini"]);
   readonly dangerousModes = new Set(["full-access", "bypassPermissions"]);
   available = true;
   steerDelivery: "applied" | "queued" = "applied";
@@ -49,15 +51,18 @@ export class FakeEngine implements Engine {
     this.get(jobId).state = state;
   }
 
-  markLegacy(jobId: string): void {
-    this.get(jobId).network = null;
+  /** 승인 요청을 걸어 needs_permission으로 만든다. */
+  ask(jobId: string, approvals: PendingApproval[]): void {
+    const job = this.get(jobId);
+    job.state = "needs_permission";
+    job.approvals = approvals;
   }
 
   async start(input: StartJobInput): Promise<{ jobId: string }> {
     this.startCalls++;
     const mode = await this.checkMode(input.provider, input.mode);
     if (!mode.ok) throw new EngineError("invalid_input", mode.reason);
-    if (input.provider === "codex" && input.network?.domains.length) {
+    if (input.provider === "codex" && input.network.domains.length) {
       throw new EngineError(
         "invalid_input",
         "Codex 일꾼에게는 인터넷을 열 수 없습니다. 인터넷이 필요한 일은 claude에게 맡기세요.",
@@ -66,23 +71,17 @@ export class FakeEngine implements Engine {
     const jobId = `job-${this.next++}`;
     this.jobs.set(jobId, {
       input,
-      network: input.network,
       state: "running",
       text: null,
       error: null,
       steers: [],
+      approvals: [],
     });
     return { jobId };
   }
 
   async checkMode(provider: string, mode?: string): Promise<ModeCheck> {
     this.assertAvailable();
-    if (provider === "antigravity") {
-      return {
-        ok: false,
-        reason: "Gemini 일꾼은 v1에서 맡길 수 없습니다. 다른 공급자를 고르세요.",
-      };
-    }
     if (!this.providers.has(provider)) {
       return { ok: false, reason: `공급자 "${provider}"가 없습니다. 공급자 이름을 확인하세요.` };
     }
@@ -105,9 +104,24 @@ export class FakeEngine implements Engine {
     return grants;
   }
 
+  async answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome> {
+    this.answerCalls.push({ jobId, answer });
+    const job = this.get(jobId);
+    const applied = job.approvals.some(({ id }) => id === answer.requestId);
+    job.approvals = job.approvals.filter(({ id }) => id !== answer.requestId);
+    if (applied && job.approvals.length === 0) job.state = "running";
+    return {
+      applied,
+      decision: applied ? answer.decision : null,
+      state: job.state,
+      approvals: job.approvals,
+    };
+  }
+
   async cancel(jobId: string): Promise<CancelOutcome> {
-    this.get(jobId).state = "cancelled";
-    return { state: "cancelled", droppedInstructions: null };
+    const job = this.get(jobId);
+    job.state = "cancelled";
+    return { state: job.state, error: job.error, droppedInstructions: 0 };
   }
 
   async status(jobId: string): Promise<JobStatus> {
@@ -120,15 +134,16 @@ export class FakeEngine implements Engine {
       model: job.input.model ?? null,
       mode: job.input.mode ?? null,
       cwd: job.input.cwd,
-      network: job.network,
+      network: job.input.network,
       createdAt: null,
       updatedAt: null,
       error: job.error,
+      approvals: job.state === "needs_permission" ? job.approvals : [],
       capabilities: { liveSteer: true, cancel: true },
-      progress: null,
-      refusals: null,
-      grants: null,
-      edited: null,
+      progress: { lastTool: null, toolCalls: 0, lastActivityAt: null },
+      refusals: [],
+      grants: { folders: [], domains: job.input.network.domains },
+      edited: [],
     };
   }
 
@@ -138,13 +153,11 @@ export class FakeEngine implements Engine {
       jobId,
       state: job.state,
       text: job.state === "done" ? job.text : null,
-      network: job.network,
+      network: job.input.network,
       error: job.error,
-      refusals: null,
+      refusals: [],
     };
   }
-
-  async close(): Promise<void> {}
 
   private assertAvailable(): void {
     if (!this.available) {

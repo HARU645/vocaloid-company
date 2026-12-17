@@ -1,15 +1,16 @@
-# 자체 엔진 1단계 설계: 공통 뼈대와 린
+# 자체 엔진 설계: 공통 뼈대와 린
 
-2026-12-16 작성. 목표와 승인 기준은 `docs/engine-intent.md`에 있다. 이 문서는 M6, M7, M8의 구현 기준이다. 구현자와 테스트 작성자는 서로 다른 에이전트로 두고, 테스트 작성자는 이 문서만 보고 쓴다.
+2026-12-16 작성. 목표와 승인 기준은 `docs/engine-intent.md`에 있다. 이 문서는 M6, M7, M8의 구현 기준이었고, 공통 구조(1~5절)는 2026-12-17에 M9의 구현에 맞췄다. 승인, 도는 중 지시, Codex와 Claude 드라이버는 `docs/m9-spec.md`가 자세하다. 구현자와 테스트 작성자는 서로 다른 에이전트로 두고, 테스트 작성자는 이 문서만 보고 쓴다.
 
 ## 1. 한눈에 보기
 
 ```
 Claude·ChatGPT 앱 ─ MCP 서버(stdio, HTTP)
-                      └ RouterEngine
-                          ├ PaseoEngine   codex, claude (지금 그대로)
-                          └ LocalEngine   gemini
-                              └ 작업 폴더(파일) ← 작업마다 실행기 1개 → agy
+                      └ LocalEngine
+                          └ 작업 폴더(파일) ← 작업마다 실행기 1개
+                                                └ 드라이버 ┬ codex/   → codex app-server
+                                                           ├ claude/  → Agent SDK → claude
+                                                           └ agy/     → agy (공급자 이름은 gemini)
 ```
 
 - 작업 하나에 실행기(runner) 프로세스 하나를 띄운다. 실행기가 CLI를 실행하고 상태를 파일로 남긴다.
@@ -20,35 +21,43 @@ Claude·ChatGPT 앱 ─ MCP 서버(stdio, HTTP)
 
 | 단계 | 내용 | 완료 기준 |
 | --- | --- | --- |
-| M6 | 라우터, 작업 저장소, 실행기, 린 | 앱에서 린과 Codex, Claude를 동시에 맡기고 결과를 받는다. 중단, 이어 시키기, 서버 재시작 뒤 조회가 된다. Paseo를 꺼도 린은 된다. |
-| M7 | 승인, 변경 보기, 커밋 | 폰 채팅만으로 린에게 맡기고, 막힌 폴더를 열어 주고, 변경을 보고, 커밋과 push까지 한다. |
-| M8 | CLI 자동 업데이트 | 새 버전이 시험을 통과하면 교체되고, 일부러 깨뜨린 버전은 교체되지 않고 알림이 나온다. |
-| 이후 | Codex, Claude, Paseo 제거 | 이 문서의 드라이버 인터페이스에 하나씩 옮긴다. 각각 실측 후 따로 설계한다. |
+| M6 (완료) | 작업 저장소, 실행기, 린 | 앱에서 린과 Codex, Claude를 동시에 맡기고 결과를 받는다. 중단, 이어 시키기, 서버 재시작 뒤 조회가 된다. |
+| M7 (완료) | 승인, 변경 보기, 커밋 | 폰 채팅만으로 린에게 맡기고, 막힌 폴더를 열어 주고, 변경을 보고, 커밋과 push까지 한다. |
+| M8 (완료) | 린의 CLI 자동 업데이트 | 새 버전이 시험을 통과하면 교체되고, 일부러 깨뜨린 버전은 교체되지 않고 알림이 나온다. |
+| M9 (구현, 배포 전) | Codex와 Claude 드라이버, 도는 중 승인과 지시, Paseo 제거 | `docs/m9-spec.md` 1절 |
+| 이후 | Codex와 Claude의 자동 업데이트 | 9절의 방식을 드라이버마다 더한다. 따로 설계한다. |
 
 ## 3. 파일 배치
 
 | 파일 | 내용 |
 | --- | --- |
-| `src/engine/router.ts` | 공급자와 작업 ID로 엔진을 고른다 |
 | `src/engine/local/local-engine.ts` | `Engine` 구현. 작업 폴더를 만들고 실행기를 띄우고 상태를 읽는다 |
 | `src/engine/local/job-store.ts` | 작업 폴더 읽기·쓰기 |
 | `src/engine/local/runner.ts` | 실행기. 턴을 돌리고 대기열을 처리한다. 프로세스 진입점은 `runner-main.ts` |
 | `src/engine/local/lock.ts` | 작업당 실행기 하나를 지키는 잠금 |
+| `src/engine/local/state-writer.ts` | 도는 동안의 `state.json` 쓰기 |
+| `src/engine/local/inbox-watcher.ts` | 도는 동안 온 중단, 승인 답, 지시 |
+| `src/engine/local/approval-desk.ts` | 승인 요청의 ID, 시한, 답 |
+| `src/engine/local/folders.ts` | CLI와 상관없는 폴더 검사 |
+| `src/engine/local/cli-process.ts` | 환경 변수 거르기, 띄우기, 트리 끄기 |
+| `src/engine/local/cli-versions.ts` | 버전 폴더와 `current.json` |
 | `src/engine/local/driver.ts` | CLI 드라이버 인터페이스 |
-| `src/engine/local/agy/` | 린 드라이버: 설정 만들기, 출력 해석, 훅 |
+| `src/engine/local/drivers.ts` | 드라이버 목록 |
+| `src/engine/local/agy/` | 린 드라이버: 설정 만들기, 출력 해석, 훅, 자동 업데이트 |
+| `src/engine/local/codex/`, `src/engine/local/claude/` | Codex와 Claude 드라이버(`docs/m9-spec.md` 6절, 7절) |
 | `src/engine/from-env.ts` | 두 진입점이 함께 쓰는 엔진 조립 |
 
 CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트로 깨졌을 때 고칠 곳을 한 군데로 줄인다.
 
 ## 4. 작업 폴더
 
-`%USERPROFILE%\.vocaloid-company\jobs\<작업 ID>\`. 작업 ID는 `vc-<UUID>`다. `vc-`로 시작하지 않는 ID는 Paseo 작업이다.
+`%USERPROFILE%\.vocaloid-company\jobs\<작업 ID>\`. 작업 ID는 `vc-<UUID>`다. `vc-`로 시작하지 않는 ID는 M9 전에 Paseo로 맡긴 옛 작업이다. 볼 수 없다고 알리고 새로 맡기라고 안내한다.
 
 | 파일 | 쓰는 쪽 | 내용 |
 | --- | --- | --- |
 | `job.json` | 서버, 한 번 | 공급자, 모델, 사고 수준, cwd, 지시문, 역할 지시문, 제목, CLI 버전 |
-| `state.json` | 실행기 | 상태, 대화 ID, 마지막 답변, 오류, 진행 상황, 거절 목록, 열린 권한, 처리 중인 턴과 그 턴이 가져간 지시 이름, 갱신 시각 |
-| `inbox\<시각>-<순번>-<UUID>-<종류>.json` | 서버 | 종류는 `prompt`(지시, 열어 줄 권한도 함께 담음), `cancel`(중단) |
+| `state.json` | 실행기 | 상태, 대화 ID, 마지막 답변, 오류, 진행 상황, 거절 목록, 열린 권한, 기다리는 승인 요청과 끝난 요청의 결정, 그 턴이 가져간 지시와 전달한 지시의 이름, 갱신 시각 |
+| `inbox\<시각>-<순번>-<UUID>-<종류>.json` | 서버 | 종류는 `prompt`(지시, 열어 줄 권한도 함께 담음), `cancel`(중단), `answer`(승인 요청의 답) |
 | `done\` | 실행기 | 처리가 끝난 `inbox` 파일 |
 | `events.jsonl` | 실행기 | CLI 출력 원문. 문제를 볼 때만 쓴다 |
 
@@ -66,7 +75,7 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 
 1. 새 지시가 있으면 `running`. 새 지시는 `inbox` 파일 중 `state.json`의 "가져간 지시"에 없는 것이다. 잠금이 비어 있으면 실행기를 띄운다.
 2. `state.json`이 `running`인데 잠금이 비어 있으면 `failed`. "PC가 꺼졌거나 실행기가 멈췄습니다. 작업 폴더의 변경을 확인한 뒤 steer로 이어서 시키세요."
-3. 그 밖에는 `state.json`의 상태.
+3. 그 밖에는 `state.json`의 상태. `running`이고 기다리는 승인 요청이 있으면 밖에는 `needs_permission`으로 보인다.
 
 실행기를 5초 간격으로 세 번 띄워도 잠금이 잡히지 않으면 `failed`로 알리고 다시 빌드하라고 안내한다. 지시는 `inbox`에 남고, 1분 뒤 상태를 읽으면 다시 띄운다.
 
@@ -74,7 +83,7 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 
 1. 잠금을 잡는다. 못 잡으면 바로 끝난다.
 2. `inbox`를 읽어 보낼 지시와 열린 권한을 정하고, 가져간 파일 이름을 `state.json`에 적은 뒤 턴을 시작한다. 보낼 것이 없으면 5로 간다.
-3. 드라이버로 턴 하나를 돌린다. 턴마다 CLI 프로세스를 새로 띄우고 대화 ID로 잇는다. 권한이 바뀌면 설정도 바뀌어야 하기 때문이다. 도는 동안 진행 상황(마지막 도구, 도구 호출 수, 마지막 움직임 시각)을 갱신하고 중단 요청을 본다.
+3. 드라이버로 턴 하나를 돌린다. 턴마다 CLI 프로세스를 새로 띄우고 대화 ID로 잇는다. 권한이 바뀌면 설정도 바뀌어야 하기 때문이다. 도는 동안 진행 상황(마지막 도구, 도구 호출 수, 마지막 움직임 시각)을 갱신하고, `inbox`에서 중단, 승인 답, 도는 중 지시를 본다.
 4. 결과를 `state.json`에 쓰고 가져간 파일을 `done`으로 옮긴다. 2로 돌아간다.
 5. 잠금을 푼다. 그다음 `inbox`를 한 번 더 본다. 새 지시가 있으면 1로 돌아간다.
 
@@ -85,30 +94,18 @@ CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다. 업데이트
 
 ### 드라이버 인터페이스
 
-```ts
-interface WorkerDriver {
-  readonly provider: string;
-  check(): Promise<{ ok: true; version: string } | { ok: false; reason: string }>;
-  checkMode(mode?: string): ModeCheck;
-  checkWorkspace(cwd: string): Promise<string | null>; // 시작하면 안 되는 이유
-  runTurn(input: {
-    job: JobRecord;
-    prompt: string;
-    conversationId: string | null;
-    grants: Grants; // { folders: { path, access: "read" | "write" }[]; domains: string[] }
-    signal: AbortSignal;
-    onProgress(p: Progress): void;
-    onConversation(id: string): void; // 알게 되면 바로. 도중에 죽은 턴도 같은 대화로 잇는다
-    onRaw(line: string): void; // events.jsonl
-  }): Promise<{
-    outcome: "done" | "failed" | "cancelled";
-    conversationId: string | null;
-    text: string | null;
-    error: string | null;
-    refusals: Refusal[]; // { kind: "read" | "write" | "other"; target: string }
-  }>;
-}
-```
+타입은 `src/engine/local/driver.ts`에 있다. 드라이버가 내놓는 것은 다음과 같다.
+
+| 이름 | 내용 |
+| --- | --- |
+| `provider`, `liveSteer` | 공급자 이름, 도는 턴에 지시를 넣을 수 있는지 |
+| `check()` | CLI와 로그인을 쓸 수 있는지, 새 작업이 쓸 버전 |
+| `checkMode(mode)` | 받을 수 있는 권한 모드인지 |
+| `checkWorkspace(cwd)` | 시작하면 안 되는 폴더면 그 이유 |
+| `checkGrants(grants)` | 열 수 없는 폴더나 도메인이면 그 이유. 맡길 때의 도메인도 본다 |
+| `runTurn(input)` | 턴 하나를 돌리고 결과(`done`, `failed`, `cancelled`), 답변, 거절 목록, 고친 파일, 들어갔는지 모르는 지시를 돌려준다 |
+
+`runTurn`은 실행기에게서 함수를 받아 진행 상황, 대화 ID, 출력 원문을 알린다. 승인은 `requestApproval`로 묻고 답을 기다린다. 도는 중 지시를 받을 수 있으면 `onSteerable`로 받을 함수를 내준다. 못 하는 CLI(agy)는 두 함수를 부르지 않는다.
 
 ## 6. 린 드라이버
 
@@ -174,7 +171,9 @@ interface WorkerDriver {
 - 중단은 `agy` 프로세스를 끄는 것으로 한다. `agy`가 띄운 명령도 함께 꺼졌다(실측).
 - `liveSteer`는 `false`다. 도는 중에 보낸 지시는 그 턴이 끝난 뒤 처리된다.
 
-## 7. 엔진 인터페이스 변경
+## 7. 엔진 인터페이스 변경 (M6, M7 때의 기록)
+
+지금의 인터페이스는 `src/engine/types.ts`에 있다. 라우터와 Paseo 작업에 관한 항목은 M9에서 없어졌다.
 
 - `JobStatus`에 `progress`, `refusals`, `grants`를 더한다. Paseo 작업은 `null`이다.
 - `JobResult`에 `refusals`를 더한다.
@@ -190,7 +189,7 @@ interface WorkerDriver {
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `approve` | 끝난 린 작업에 폴더(읽기 또는 쓰기)나 도메인을 열어 주고 같은 대화로 잇는다 |
+| `approve` | 끝난 작업에 폴더(읽기 또는 쓰기)나 도메인을 열어 주고 같은 대화로 잇는다. M9부터 도는 Codex의 승인 요청에도 답한다(`docs/m9-spec.md` 5절) |
 | `changes` | 작업 폴더에서 HEAD와 달라진 파일 목록, diff, 그 상태를 가리키는 `snapshot` 값을 돌려준다. 길면 파일별로 나눠 읽는다 |
 | `commit` | `files`에 적은 파일만 커밋한다. `push: true`면 지금 브랜치를 push한다. 강제 push는 없다 |
 
@@ -258,5 +257,5 @@ interface WorkerDriver {
 - 연 도메인으로 작업 폴더의 내용이 나갈 수 있다. 하루가 알고 감수한다. 연 도메인은 지금처럼 결과에 항상 표시한다.
 - 린의 샌드박스는 `.git` 쓰기를 막는다. worktree에서는 `git status`도 실패했다. 병렬 구현용 worktree 도구는 이번 범위에 없다.
 - `%TEMP%`는 샌드박스 예외라서 작업 폴더 밖인데도 쓰인다.
-- Claude 일꾼의 셸은 여전히 샌드박스가 없다. Claude를 옮길 때 푼다.
+- Claude 일꾼의 셸은 샌드박스가 없다. M9에서도 풀지 못했다. 도메인을 열면 셸을 빼는 규칙으로 웹과 셸이 만나는 것만 막는다.
 - 확인하지 않은 것: 여러 린을 동시에 돌릴 때의 사용량 한도, `thinking` 값을 `--effort`로 넘길 때 모델 이름과의 관계.

@@ -51,7 +51,7 @@ describe("wait", () => {
         text: `answer ${i}`,
         error: null,
         network: { domains: [] },
-        refusals: null,
+        refusals: [],
       });
     }
     expect(clock.now()).toBe(0);
@@ -75,9 +75,7 @@ describe("wait", () => {
       ).toEqual({
         isError: false,
         data: {
-          finished: [
-            { job_id: first, state, text, error, network: { domains: [] }, refusals: null },
-          ],
+          finished: [{ job_id: first, state, text, error, network: { domains: [] }, refusals: [] }],
           needs_attention: [],
           still_running: [running],
           unknown: [],
