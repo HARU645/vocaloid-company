@@ -33,11 +33,28 @@ export interface StartJobInput {
   network: NetworkGrant;
 }
 
-/** 진행 상황. 지휘자가 일이 움직이고 있는지 볼 때 쓴다. */
+/** 일꾼이 지금 무엇을 하고 있는지. state는 그대로 running이고 이것으로 나눠 본다 */
+export type Phase = "queued" | "running" | "waiting_api" | "retrying";
+
+/** 진행 상황. 지휘자가 일이 움직이고 있는지 볼 때 쓴다. 물음표 칸은 채우는 드라이버만 채운다 */
 export interface Progress {
   lastTool: string | null;
   toolCalls: number;
+  /** 모델이 실제로 무언가를 한 마지막 시각. 상태를 묻기만 한 것은 넣지 않는다 */
   lastActivityAt: string | null;
+  phase?: Phase;
+  /** 이 턴에 보낸 모델 요청 수. 상태 조회는 세지 않는다 */
+  requests?: number;
+  /** 이 턴에 자동으로 다시 한 횟수 */
+  retries?: number;
+  /** 다시 한 마지막 이유 */
+  retryReason?: string | null;
+  lastHttpStatus?: number | null;
+  /** 마지막 정상 응답 시각. 상태 조회도 넣는다 */
+  lastOkAt?: string | null;
+  nextRetryAt?: string | null;
+  /** 이 턴에 다시 하려고 기다린 시간의 합 */
+  waitedMs?: number;
 }
 
 /** 거절된 요청. target은 파일 경로(read, write), 명령(command), 도메인(network), 도구 이름(other)이다 */
@@ -146,6 +163,8 @@ export interface TokenUsage {
   cacheWrite: number;
   /** 사고 토큰을 포함한 출력 */
   output: number;
+  /** 모델에 보낸 요청 수. 세는 공급자만 있다 */
+  requests?: number;
 }
 
 export interface UsageQuery {
