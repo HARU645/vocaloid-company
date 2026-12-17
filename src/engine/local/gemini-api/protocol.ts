@@ -52,19 +52,11 @@ export function outputText(interaction: Interaction): string {
   return parts.join("\n\n");
 }
 
-export function errorMessages(interaction: Interaction): string {
-  return (interaction.errors ?? [])
-    .map((error) => error.message)
-    .filter((message): message is string => typeof message === "string" && message !== "")
-    .join(" ");
-}
-
-/** 모델이 붐벼서 잠깐 받지 못한 것. 영상이나 질문 탓이 아니다 */
-export function isBusy(interaction: Interaction): boolean {
-  return (interaction.errors ?? []).some((error) => error.code === "UNAVAILABLE");
-}
-
 export const USAGE_KEY = "gemini_api_usage";
+/** 만들기 요청 한 번. usage가 요청 수를 셀 때 쓴다 */
+export const REQUEST_KEY = "gemini_api_request";
+/** 실패의 원문. 분류 표를 실측으로 맞출 때 쓴다 */
+export const ERROR_KEY = "gemini_api_error";
 
 export function usageLine(interaction: Interaction): string | null {
   return interaction.usage ? JSON.stringify({ [USAGE_KEY]: interaction.usage }) : null;
@@ -78,6 +70,8 @@ export function readUsage(line: string): TokenUsage | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null) return null;
+  if (REQUEST_KEY in parsed)
+    return { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, requests: 1 };
   const usage = (parsed as Record<string, unknown>)[USAGE_KEY];
   if (typeof usage !== "object" || usage === null) return null;
   const count = (name: string) => {

@@ -13,6 +13,7 @@ function add(total: TokenUsage, delta: TokenUsage): void {
   total.cacheRead += delta.cacheRead;
   total.cacheWrite += delta.cacheWrite;
   total.output += delta.output;
+  if (delta.requests !== undefined) total.requests = (total.requests ?? 0) + delta.requests;
 }
 
 async function readUsage(path: string, driver: WorkerDriver): Promise<TokenUsage> {

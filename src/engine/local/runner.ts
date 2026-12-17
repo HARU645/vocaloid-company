@@ -12,6 +12,7 @@ export const INTERRUPTED_MESSAGE =
   "PC가 꺼졌거나 실행기가 멈췄습니다. 작업 폴더의 변경을 확인한 뒤 steer로 이어서 시키세요.";
 
 const POLL_MS = 300;
+const KEPT_ERRORS = 5;
 const UNCERTAIN_NOTICE =
   "[아래 지시는 앞 턴에 이미 전달됐을 수 있습니다. 대화에 있고 처리했으면 다시 하지 말고 남은 일만 하세요.]";
 
@@ -117,6 +118,7 @@ async function runNextTurn(
     conversationId: previous.conversationId,
     grants: added.reduce<Grants>((all, g) => (g ? mergeGrants(all, g) : all), previous.grants),
     edited: previous.edited ?? [],
+    errors: previous.errors ?? [],
     taken: prompts,
   };
   await store.writeState(job.id, state);
@@ -217,6 +219,11 @@ function finishTurn(
         ? `${latest.text}\n\n---\n\n${outcome.text}`
         : latest.text || outcome.text,
     error: outcome.error,
+    errors: outcome.error
+      ? [...(latest.errors ?? []), { at: new Date().toISOString(), message: outcome.error }].slice(
+          -KEPT_ERRORS,
+        )
+      : (latest.errors ?? []),
     refusals: [...latest.refusals, ...outcome.refusals, ...refusals],
     edited: [...new Set([...(latest.edited ?? []), ...(outcome.edited ?? [])])],
     approvals: [],

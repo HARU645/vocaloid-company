@@ -3,29 +3,24 @@ import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { findApiKey, keyPlaceHint, missingKeyReason } from "./api-key.js";
 import { InteractionsClient, type Sleep, sleepUnlessAborted } from "./client.js";
-import {
-  buildBody,
-  DEFAULT_MODEL,
-  errorMessages,
-  type Interaction,
-  isBusy,
-  MAX_VIDEOS,
-  outputText,
-  readUsage,
-  THINKING_LEVELS,
-  usageLine,
-} from "./protocol.js";
+import { Cooldown, modelLockName } from "./pacing.js";
+import { PendingRequests } from "./pending.js";
+import { buildBody, DEFAULT_MODEL, MAX_VIDEOS, readUsage, THINKING_LEVELS } from "./protocol.js";
+import { GeminiTurn, type TurnClock } from "./turn.js";
 import { findYoutubeVideos } from "./videos.js";
 
 export const GEMINI_API_PROVIDER = "gemini-api";
 /** 권한 모드는 하나뿐이다. 도구가 없어서 열어 줄 것이 없다. */
 export const API_MODE = "api";
-const POLL_MS = 5_000;
 
 export interface GeminiApiOptions {
   fetch?: typeof fetch;
   sleep?: Sleep;
   env?: NodeJS.ProcessEnv;
+  /** 폴링 간격, 45분 상한, 한도 대기 시각에 쓰는 시계 */
+  now?: () => number;
+  /** 재시도 간격의 ±20%에 쓰는 0 이상 1 미만의 값 */
+  random?: () => number;
 }
 
 export class GeminiApiDriver implements WorkerDriver {
@@ -34,6 +29,8 @@ export class GeminiApiDriver implements WorkerDriver {
   private readonly fetchFn: typeof fetch;
   private readonly sleep: Sleep;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly clock: TurnClock;
+  private readonly pending: PendingRequests;
 
   constructor(
     private readonly companyHome: string,
@@ -42,6 +39,12 @@ export class GeminiApiDriver implements WorkerDriver {
     this.fetchFn = options.fetch ?? fetch;
     this.sleep = options.sleep ?? sleepUnlessAborted;
     this.env = options.env ?? process.env;
+    this.clock = {
+      sleep: this.sleep,
+      now: options.now ?? Date.now,
+      random: options.random ?? Math.random,
+    };
+    this.pending = new PendingRequests(companyHome);
   }
 
   usageReader(): (line: string) => TokenUsage | null {
@@ -74,105 +77,55 @@ export class GeminiApiDriver implements WorkerDriver {
 
   async runTurn(input: TurnInput): Promise<TurnOutcome> {
     const { job, signal } = input;
-    let conversationId = input.conversationId;
-    const end = (outcome: TurnOutcome["outcome"], text: string | null, error: string | null) => ({
+    const end = (outcome: TurnOutcome["outcome"], error: string | null): TurnOutcome => ({
       outcome,
-      conversationId,
-      text,
+      conversationId: input.conversationId,
+      text: null,
       error,
       refusals: [],
     });
 
-    const videos = findYoutubeVideos(input.prompt);
+    // 앞 턴이 답을 받지 못했으면 그 요청(영상 포함)을 새 지시와 함께 다시 보낸다.
+    const unanswered = await this.pending.read(job.id);
+    const prompt = unanswered === null ? input.prompt : `${unanswered}\n\n${input.prompt}`;
+    const videos = findYoutubeVideos(prompt);
     if (videos.length > MAX_VIDEOS)
       return end(
         "failed",
-        null,
         `유튜브 영상이 ${videos.length}개라 한 번에 보낼 수 있는 ${MAX_VIDEOS}개를 넘었습니다. ${MAX_VIDEOS}개 이하로 나눠 맡기세요.`,
       );
     const thinking = job.thinking;
     if (thinking !== null && !(THINKING_LEVELS as readonly string[]).includes(thinking))
       return end(
         "failed",
-        null,
         `gemini-api의 thinking은 ${THINKING_LEVELS.join(", ")} 중 하나인데 "${thinking}"를 받았습니다. 값을 고치거나 빼고 다시 맡기세요.`,
       );
     const key = await findApiKey(this.companyHome, this.env);
-    if (key === null) return end("failed", null, missingKeyReason(this.companyHome));
-    if (signal.aborted) return end("cancelled", null, null);
+    if (key === null) return end("failed", missingKeyReason(this.companyHome));
+    if (signal.aborted) return end("cancelled", null);
 
-    const client = new InteractionsClient(
-      key,
-      this.fetchFn,
-      this.sleep,
-      keyPlaceHint(this.companyHome),
-    );
-    const report = (interaction: Interaction) => {
-      const line = usageLine(interaction);
-      if (line !== null) input.onRaw(line);
-    };
-    const touch = () =>
-      input.onProgress({
-        lastTool: "gemini-api",
-        toolCalls: 0,
-        lastActivityAt: new Date().toISOString(),
-      });
-
-    let interaction: Interaction;
-    try {
-      interaction = await client.create(
-        buildBody({
-          model: job.model ?? DEFAULT_MODEL,
-          prompt: input.prompt,
-          videos,
-          previousId: input.conversationId,
-          systemPrompt: job.systemPrompt,
-          thinking,
-        }),
-      );
-      touch();
-      const id = interaction.id;
-      if (typeof id !== "string" || id === "")
-        return end(
-          "failed",
-          null,
-          "Gemini API가 작업 ID 없이 답했습니다. steer로 다시 시키고, 반복되면 하루에게 알리세요.",
-        );
-      conversationId = id;
-      input.onConversation(id);
-      while (interaction.status === "in_progress") {
-        await this.sleep(POLL_MS, signal);
-        if (signal.aborted) {
-          await client.cancel(id);
-          return end("cancelled", null, null);
-        }
-        interaction = await client.get(id, signal);
-        touch();
-      }
-    } catch (error) {
-      if (signal.aborted) return end("cancelled", null, null);
-      return end("failed", null, error instanceof Error ? error.message : String(error));
-    }
-
-    report(interaction);
-    const said = errorMessages(interaction);
-    if (interaction.status !== "completed")
-      return end(
-        "failed",
-        null,
-        `Gemini API 작업이 ${interaction.status ?? "알 수 없는 상태"}로 끝났습니다.${said ? ` API 메시지: ${said}` : ""} ${
-          isBusy(interaction)
-            ? "모델이 붐비는 것이니 잠시 뒤 steer로 다시 시키거나 다른 model로 맡기세요."
-            : "영상 주소가 맞고 공개 영상인지 확인한 뒤 steer로 다시 시키세요."
-        }`,
-      );
-    const text = outputText(interaction);
-    if (text === "")
-      return end(
-        "failed",
-        null,
-        `Gemini API가 답을 비워 보냈습니다.${said ? ` API 메시지: ${said}` : ""} steer로 다시 물어보세요.`,
-      );
-    return end("done", text, null);
+    const model = job.model ?? DEFAULT_MODEL;
+    await this.pending.save(job.id, prompt);
+    const outcome = await new GeminiTurn({
+      input,
+      model,
+      body: buildBody({
+        model,
+        prompt,
+        videos,
+        previousId: input.conversationId,
+        systemPrompt: job.systemPrompt,
+        thinking,
+      }),
+      lockName: modelLockName(this.companyHome, model),
+      cooldown: new Cooldown(this.companyHome, model),
+      keyHint: keyPlaceHint(this.companyHome),
+      clock: this.clock,
+      client: (onStatus) => new InteractionsClient(key, this.fetchFn, this.sleep, onStatus),
+    }).run();
+    // 완료된 interaction이 받았거나, 중단으로 지휘자가 거둔 요청은 다음 턴에 되살리지 않는다.
+    const answered = outcome.conversationId !== input.conversationId;
+    if (outcome.outcome !== "failed" || answered) await this.pending.clear(job.id);
+    return outcome;
   }
 }

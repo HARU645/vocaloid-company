@@ -61,6 +61,8 @@ export interface JobStateFile {
   /** 앞 턴에 들어갔는지 모르는 지시. 다음 턴에 그 사실을 밝히고 다시 보낸다. M9 이전 작업에는 없다 */
   uncertain?: string[];
   droppedInstructions: number;
+  /** 최근 턴 오류 5개. 다음 턴이 error를 덮어써도 원인을 볼 수 있게 남긴다. M13 이전 작업에는 없다 */
+  errors?: { at: string; message: string }[];
   updatedAt: string;
 }
 
