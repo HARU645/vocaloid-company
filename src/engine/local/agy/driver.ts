@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { isInside } from "../../../paths.js";
 import type { Grants, ModeCheck } from "../../types.js";
+import { workerEnv } from "../cli-process.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { homeOverlapReason, movedReason, ownCode, unsafeWriteReason } from "../folders.js";
 import { JobStore } from "../job-store.js";
@@ -103,8 +104,7 @@ export class AgyDriver implements WorkerDriver {
           cwd: job.cwd,
           windowsHide: true,
           stdio: ["pipe", "pipe", "pipe"],
-          env: {
-            ...process.env,
+          env: workerEnv({
             USERPROFILE: home,
             AGY_CLI_DISABLE_AUTO_UPDATE: "true",
             // 없으면 샌드박스 안 PowerShell이 작업 폴더에 Microsoft 폴더를 만든다(실측).
@@ -112,7 +112,7 @@ export class AgyDriver implements WorkerDriver {
             VC_GRANTS: JSON.stringify({ folders: grants.folders }),
             VC_REFUSALS: refusalsFile,
             VC_EDITS: editsFile,
-          },
+          }),
         });
         // agy만 꺼도 agy가 띄운 명령이 함께 꺼진다(실측).
         const stop = () => child.kill();

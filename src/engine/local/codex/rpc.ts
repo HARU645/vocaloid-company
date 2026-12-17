@@ -1,5 +1,8 @@
 // app-server와 주고받는 JSON-RPC. 한 줄에 메시지 하나다. 메시지의 뜻과 프로세스는 모른다.
+import { createInterface, type Interface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { z } from "zod";
+import type { RpcId } from "./protocol.js";
 
 /** 상대가 돌려준 오류. 서버 요청을 처리하다 던지면 같은 모양의 오류로 답한다 */
 export class RpcError extends Error {
@@ -26,20 +29,110 @@ export interface RpcOptions {
   onRaw: (line: string) => void;
 }
 
+const rpcError = z.object({ code: z.number(), message: z.string() });
+
+interface Pending {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+}
+
 export class RpcClient {
-  constructor(_options: RpcOptions) {}
+  private readonly lines: Interface;
+  private readonly pending = new Map<RpcId, Pending>();
+  private nextId = 1;
+  private closed: Error | null = null;
+
+  constructor(private readonly options: RpcOptions) {
+    this.lines = createInterface({ input: options.input, crlfDelay: Infinity });
+    this.lines.on("line", this.receive);
+    this.lines.on("error", this.fail);
+    this.lines.on("close", this.disconnect);
+    options.input.on("close", this.disconnect);
+    options.output.on("error", this.fail);
+    options.output.on("close", this.disconnect);
+  }
 
   /** 오류 응답이면 RpcError, 답이 오기 전에 연결이 끊기면 일반 Error로 실패한다. */
-  request<T>(_method: string, _params: unknown): Promise<T> {
-    throw new Error("구현되지 않음: RpcClient.request");
+  request<T>(method: string, params: unknown): Promise<T> {
+    if (this.closed) return Promise.reject(this.closed);
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
+      this.send({ id, method, params });
+    });
   }
 
-  notify(_method: string, _params?: unknown): void {
-    throw new Error("구현되지 않음: RpcClient.notify");
+  notify(method: string, params?: unknown): void {
+    this.send({ method, params });
   }
+
+  private readonly fail = (error: Error) => this.close(error);
+  private readonly disconnect = () => this.close(new Error("Codex와의 연결이 끊겼습니다."));
 
   /** 답을 기다리는 요청을 모두 실패시키고 더 보내지 않는다. 여러 번 불러도 된다. */
-  close(_reason: Error): void {
-    throw new Error("구현되지 않음: RpcClient.close");
+  close(reason: Error): void {
+    if (this.closed) return;
+    this.closed = reason;
+    this.lines.off("line", this.receive);
+    this.lines.off("error", this.fail);
+    this.lines.off("close", this.disconnect);
+    this.lines.close();
+    this.options.input.off("close", this.disconnect);
+    this.options.output.off("error", this.fail);
+    this.options.output.off("close", this.disconnect);
+    for (const pending of this.pending.values()) pending.reject(reason);
+    this.pending.clear();
+  }
+
+  private send(message: object, reply = false): void {
+    if (this.closed) return;
+    try {
+      const line = JSON.stringify(message);
+      this.options.output.write(`${line}\n`);
+      if (reply) this.options.onRaw(line);
+    } catch (error) {
+      this.close(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  private readonly receive = (line: string): void => {
+    if (this.closed) return;
+    this.options.onRaw(line);
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+    const { id, method, params, error } = msg;
+    const hasId = typeof id === "string" || typeof id === "number";
+    // 서버와 클라이언트가 같은 번호를 쓸 수 있어 method를 먼저 본다.
+    if (typeof method === "string") {
+      if (hasId) void this.answer(id, method, params);
+      else if (id === undefined) this.options.onNotification(method, params);
+      return;
+    }
+    if (!hasId || "method" in msg) return;
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    const failure = error !== undefined && rpcError.safeParse(error).data;
+    if (failure) {
+      pending.reject(new RpcError(failure.code, failure.message));
+    } else if ("result" in msg) {
+      pending.resolve(msg.result);
+    } else return;
+    this.pending.delete(id);
+  };
+
+  private async answer(id: RpcId, method: string, params: unknown): Promise<void> {
+    try {
+      const result = await this.options.onRequest(method, params);
+      this.send({ id, result: result ?? null }, true);
+    } catch (error) {
+      const code = error instanceof RpcError ? error.code : -32603;
+      const message = error instanceof Error ? error.message : String(error);
+      this.send({ id, error: { code, message } }, true);
+    }
   }
 }

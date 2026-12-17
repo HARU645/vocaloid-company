@@ -1,15 +1,18 @@
-// 막힌 폴더와 도메인을 열어 주고 일을 잇는 도구.
+// 진행 중인 요청에 답하거나 끝난 작업의 권한을 넓혀 잇는다.
 import { realpath } from "node:fs/promises";
 import * as z from "zod";
 import { sensitiveReason } from "../../approval/sensitive-folders.js";
 import { assertDirectory } from "../../engine/cwd.js";
 import type { Grants } from "../../engine/types.js";
 import { parseDomains } from "../../network/domains.js";
+import { approvalView, sensitiveRequestReason } from "../approvals.js";
 import { run, ToolError } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
 const approveShape = {
-  job_id: z.string().min(1).describe("권한을 열어 줄, 끝난 gemini 작업의 ID"),
+  job_id: z.string().min(1).describe("승인을 기다리거나 끝난 작업의 ID"),
+  request_id: z.string().min(1).optional().describe("approvals에서 고른 요청 하나의 ID"),
+  decision: z.enum(["allow", "deny"]).optional().describe("allow는 한 번 허용하고 deny는 거절한다"),
   folders: z
     .array(
       z.object({
@@ -31,28 +34,66 @@ const approveShape = {
     .string()
     .min(1)
     .optional()
-    .describe("이어서 할 일에 대한 추가 지시. 생략하면 막혔던 일을 이어서 하라고 전한다"),
+    .describe(
+      "deny일 때는 거절 이유다. 폴더나 도메인을 열 때는 이어서 할 지시다. allow일 때는 뺀다",
+    ),
   confirmed_by_user: z
     .boolean()
     .optional()
-    .describe(
-      "하루가 이 폴더를 여는 것을 이 대화에서 직접 허락했을 때만 true. confirmation_required 오류를 받으면 먼저 하루에게 묻는다",
-    ),
+    .describe("하루가 이 대화에서 해당 요청을 직접 허락했을 때만 true로 넣는다"),
 };
 
 export const registerApproveTools: RegisterTools = (server, { engine }) => {
   server.registerTool(
     "approve",
     {
-      title: "막힌 폴더·도메인 열어 주기",
+      title: "승인 요청에 답하거나 폴더·도메인 열기",
       description:
-        "끝난 gemini(린) 작업에 작업 폴더 밖의 폴더나 도메인을 열어 주고 같은 대화로 일을 잇는다. refusals나 답변에 막힌 일이 있고 그 일이 꼭 필요할 때 쓴다. 열지 말지는 지휘자가 판단한다. 드라이브나 사용자 폴더 전체, 로그인 정보가 있는 폴더는 하루에게 물어야 열린다. 연 것은 그 작업에만, 작업이 이어지는 동안 계속 적용된다. 응답의 grants는 지금까지 연 것 전체다. 부른 뒤에는 같은 job_id로 wait를 부른다. codex와 claude 작업에는 쓸 수 없다.",
+        "Codex가 승인을 기다리면 request_id와 decision으로 한 건씩 답한다. 응답의 approvals는 아직 남은 요청이다. 1시간 안에 답하지 않으면 자동으로 거절된다. 허용한 명령은 샌드박스 밖에서 모든 폴더와 인터넷에 접근할 수 있다. 명령 전체와 실행 폴더를 읽고 안내문의 다섯 가지에 해당하면 하루에게 먼저 묻는다. 웹 페이지를 읽는 명령은 거절한다. 패키지 설치는 지휘자가 판단한다.\n끝난 작업에서 막힌 일을 이으려면 별도로 folders나 domains를 넣는다. 권한은 같은 작업을 잇는 동안 유지된다. grants는 지금까지 연 권한 전체다. 도메인은 claude와 gemini에만 열 수 있다. claude는 도메인을 여는 순간부터 셸을 쓸 수 없다. 같은 job_id로 wait를 부른다.",
       inputSchema: z.object(approveShape),
     },
-    async ({ job_id, folders = [], domains, text, confirmed_by_user }) =>
+    async ({ job_id, request_id, decision, folders, domains, text, confirmed_by_user }) =>
       run(async () => {
+        if (request_id !== undefined || decision !== undefined) {
+          if (folders !== undefined || domains !== undefined) {
+            throw new ToolError(
+              "invalid_input",
+              "승인 답과 추가 권한을 함께 넣었습니다. folders나 domains는 작업이 끝난 뒤 approve로 따로 요청하세요.",
+            );
+          }
+          if (request_id === undefined || decision === undefined) {
+            throw new ToolError(
+              "invalid_input",
+              "승인 요청 ID나 결정이 빠졌습니다. request_id와 decision을 함께 넣으세요.",
+            );
+          }
+          if (decision === "allow" && text !== undefined) {
+            throw new ToolError(
+              "invalid_input",
+              "allow에는 text를 넣을 수 없습니다. 추가 지시는 steer로 보내세요.",
+            );
+          }
+          if (decision === "allow" && confirmed_by_user !== true) {
+            const status = await engine.status(job_id);
+            const request = status.approvals.find((item) => item.id === request_id);
+            if (!request) {
+              throw new ToolError(
+                "invalid_input",
+                "이미 끝났거나 시한이 지난 요청일 수 있습니다. status에서 남은 요청을 확인하세요.",
+              );
+            }
+            const reason = await sensitiveRequestReason(request);
+            if (reason !== null) requireConfirmation(reason);
+          }
+          const { state, approvals } = await engine.answer(job_id, {
+            requestId: request_id,
+            decision,
+            reason: text ?? null,
+          });
+          return { job_id, request_id, decision, state, approvals: approvals.map(approvalView) };
+        }
         const grants: Grants = { folders: [], domains: parseDomains(domains).domains };
-        for (const { path, access } of folders) {
+        for (const { path, access } of folders ?? []) {
           await assertDirectory(path);
           grants.folders.push({ path: await realpath(path), access });
         }
@@ -65,11 +106,7 @@ export const registerApproveTools: RegisterTools = (server, { engine }) => {
         if (confirmed_by_user !== true) {
           for (const { path } of grants.folders) {
             const reason = sensitiveReason(path);
-            if (reason === null) continue;
-            throw new ToolError(
-              "confirmation_required",
-              `"${path}"는 ${reason}라서 하루의 허락이 필요합니다. 왜 필요한지 하루에게 설명하고, 허락하면 confirmed_by_user를 true로 넣어 다시 부르세요.`,
-            );
+            if (reason !== null) requireConfirmation(`"${path}" (${reason})`);
           }
         }
         const total = await engine.grant(job_id, grants, continueText(grants, text));
@@ -77,6 +114,13 @@ export const registerApproveTools: RegisterTools = (server, { engine }) => {
       }),
   );
 };
+
+function requireConfirmation(reason: string): never {
+  throw new ToolError(
+    "confirmation_required",
+    `요청 범위에 ${reason}이 포함되어 하루의 허락이 필요합니다. 하루에게 이유를 설명하고 허락을 받으면 confirmed_by_user를 true로 넣어 다시 부르세요.`,
+  );
+}
 
 function continueText(grants: Grants, text: string | undefined): string {
   const opened = [

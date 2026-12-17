@@ -1,8 +1,12 @@
 // Codex 드라이버. 전용 codex의 app-server를 턴마다 새로 띄운다.
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { Grants, ModeCheck } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
 import { type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
+import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
+import { runSession } from "./session.js";
 
 export const CODEX_PROVIDER = "codex";
 /** 작업 폴더 안은 자유롭고, 샌드박스 밖 실행은 지휘자에게 묻는다. */
@@ -25,22 +29,76 @@ export class CodexDriver implements WorkerDriver {
   }
 
   async check(): Promise<{ ok: true; version: string } | { ok: false; reason: string }> {
-    throw new Error("구현되지 않음: CodexDriver.check");
+    return this.usable(null);
   }
 
-  checkMode(_mode?: string): ModeCheck {
-    throw new Error("구현되지 않음: CodexDriver.checkMode");
+  private get home(): string {
+    return join(this.companyHome, "worker-homes", "codex");
   }
 
-  async checkWorkspace(_cwd: string): Promise<string | null> {
-    throw new Error("구현되지 않음: CodexDriver.checkWorkspace");
+  private async usable(
+    version: string | null,
+  ): Promise<{ ok: true; version: string } | { ok: false; reason: string }> {
+    const use = await this.versions.forJob(version);
+    if (!use)
+      return {
+        ok: false,
+        reason: `전용 Codex가 ${this.versions.dir}에 없습니다. PC의 저장소에서 npm run install:codex를 실행하세요.`,
+      };
+    const auth = join(this.home, "auth.json");
+    if (!(await stat(auth).catch(() => null))?.isFile()) {
+      return {
+        ok: false,
+        reason: `Codex 로그인 파일(${auth})이 없습니다. PowerShell에서 $env:CODEX_HOME='${this.home.replaceAll("'", "''")}'; codex login 을 실행하세요.`,
+      };
+    }
+    return { ok: true, version: use.version };
   }
 
-  async checkGrants(_grants: Grants): Promise<string | null> {
-    throw new Error("구현되지 않음: CodexDriver.checkGrants");
+  checkMode(mode?: string): ModeCheck {
+    if (mode === undefined || mode === CODEX_MODE) return { ok: true, mode: CODEX_MODE };
+    const reason =
+      mode === "auto-review"
+        ? "샌드박스 밖 실행을 자동으로 승인할 수 있어"
+        : mode === "full-access"
+          ? "샌드박스 없이 실행되어"
+          : "지원하지 않는 값이라";
+    return {
+      ok: false,
+      reason: `codex 모드 "${mode}"는 ${reason} 사용할 수 없습니다. mode를 빼거나 "auto"로 맡기세요.`,
+    };
   }
 
-  async runTurn(_input: TurnInput): Promise<TurnOutcome> {
-    throw new Error("구현되지 않음: CodexDriver.runTurn");
+  checkWorkspace(cwd: string): Promise<string | null> {
+    return homeOverlapReason(this.companyHome, cwd);
+  }
+
+  async checkGrants(grants: Grants): Promise<string | null> {
+    if (grants.domains.length)
+      return "codex에는 도메인을 열 수 없습니다. claude나 gemini에 맡기세요.";
+    return unsafeWriteReason(this.companyHome, grants);
+  }
+
+  async runTurn(input: TurnInput): Promise<TurnOutcome> {
+    const { job, grants, conversationId } = input;
+    const fail = (error: string): TurnOutcome => ({
+      outcome: input.signal.aborted ? "cancelled" : "failed",
+      conversationId,
+      text: null,
+      error: input.signal.aborted ? null : error,
+      refusals: [],
+    });
+    const reason =
+      (await movedReason(job.cwd)) ??
+      (await this.checkWorkspace(job.cwd)) ??
+      (await this.checkGrants(grants));
+    if (reason) return fail(reason);
+    const checked = await this.usable(job.cliVersion);
+    if (!checked.ok) return fail(checked.reason);
+    return runSession(input, {
+      exe: this.versions.exePath(checked.version),
+      home: this.home,
+      launch: this.launch,
+    });
   }
 }

@@ -11,7 +11,6 @@ import {
   toStartInput,
   usesRole,
 } from "../assign.js";
-import { FLOW } from "../instructions.js";
 import { errorPayload, noticesField, run } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
@@ -23,7 +22,8 @@ export const registerAssignTools: RegisterTools = (server, { engine, rolesDir, n
     "assign",
     {
       title: "일 맡기기",
-      description: `PC의 코딩 에이전트(Codex, Claude Code, Gemini) 하나에게 일을 맡긴다. role(역할 이름)과 provider(공급자) 중 하나만 넣는다. 인터넷은 기본으로 꺼져 있고, 필요하면 network.domains에 열 도메인을 적는다. 응답의 network는 실제로 열린 도메인이다. 기다리지 않고 바로 작업 ID를 돌려준다. 여러 일을 한 번에 맡기려면 assign_many를 쓴다. ${FLOW}`,
+      description:
+        "한 일꾼에게 일을 맡긴다. role과 provider 중 하나만 넣는다. 바로 돌려받은 job_id로 wait를 부른다.",
       inputSchema: assignItemSchema,
     },
     async (input) =>
@@ -45,7 +45,8 @@ export const registerAssignTools: RegisterTools = (server, { engine, rolesDir, n
     "assign_many",
     {
       title: "여러 일 한 번에 맡기기",
-      description: `서로 다른 일 1~10개를 동시에 맡긴다. 항목 형식은 assign과 같다. 한 항목이 실패해도 나머지는 그대로 시작하고, 항목마다 index와 함께 job_id와 network(열린 도메인) 또는 error·message를 돌려준다. 받은 job_id들을 wait에 넣어 끝나는 순서대로 받는다. ${FLOW}`,
+      description:
+        "서로 다른 일 1~10개를 동시에 맡긴다. 항목 형식은 assign과 같다. results에서 입력 순서(index)별로 job_id와 network 또는 오류(error, message)를 확인한다. 성공한 ID들을 wait에 함께 넣는다.",
       inputSchema: z.object({
         items: z
           .array(z.object(assignItemShape))
@@ -72,7 +73,8 @@ export const registerAssignTools: RegisterTools = (server, { engine, rolesDir, n
     "assign_same",
     {
       title: "같은 일 여러 명에게 맡기기",
-      description: `같은 지시를 일꾼 2~5명에게 동시에 맡긴다. 코드 리뷰처럼 여러 시각이 필요한 일에 쓴다. 공급자가 다른 일꾼을 섞을수록 서로 다른 시각을 얻는다. 지시문 끝에는 지적 목록 형식(findings 블록: 파일, 줄, 심각도, 내용) 안내가 자동으로 붙으므로 형식을 따로 적지 않는다. 한 일꾼이 시작에 실패해도 나머지는 그대로 시작하고, results에 index와 함께 job_id와 network(열린 도메인) 또는 error·message를 돌려준다. network는 모든 일꾼에 같은 값이 들어간다. 흐름: assign_same → 돌려받은 job_ids를 그대로 gather에 넣는다 → still_running이 남아 있으면 같은 job_ids로 gather를 다시 부른다. ${FLOW}`,
+      description:
+        "같은 리뷰를 2~5명에게 동시에 맡긴다. 서버가 지시문 끝에 findings 형식을 붙인다. network는 모두에게 똑같이 적용된다. 일부만 시작해도 성공한 작업의 job_ids를 돌려준다. 이 목록을 그대로 gather에 넣는다.",
       inputSchema: z.object({
         prompt: z.string().min(1).describe("모든 일꾼에게 줄 같은 지시문"),
         cwd: z

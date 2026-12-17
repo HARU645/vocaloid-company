@@ -2,7 +2,6 @@
 import * as z from "zod";
 import { type Engine, EngineError } from "../../engine/types.js";
 import { loadRoles, type RoleSet } from "../../roles/roles.js";
-import { FLOW } from "../instructions.js";
 import { errorPayload, noticesField, run } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
@@ -11,7 +10,8 @@ export const registerRoleTools: RegisterTools = (server, { engine, rolesDir, not
     "roles",
     {
       title: "역할 목록",
-      description: `맡길 수 있는 역할을 보여 준다. 역할마다 공급자, 모델, 사고 수준, 권한 모드와 언제 쓰는지(when_to_use)가 있다. when_to_use를 읽고 일에 맞는 역할을 고른다. 형식이 잘못됐거나 쓸 수 없는 역할 파일은 invalid에 이유와 함께 따로 나온다. 역할 파일은 부를 때마다 새로 읽는다. ${FLOW}`,
+      description:
+        "when_to_use를 읽고 역할을 고른다. 역할마다 공급자, 모델, 사고 수준, 권한 모드를 보여 준다. 호출할 때마다 역할 파일을 다시 읽고 쓸 수 없는 파일과 이유를 invalid에 담는다.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true },
     },

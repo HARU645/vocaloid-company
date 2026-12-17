@@ -20,6 +20,7 @@ import {
 import type { WorkerDriver } from "./driver.js";
 import {
   COMPANY_HOME_ENV,
+  isLocalJobId,
   isMissing,
   type JobRecord,
   type JobStateFile,
@@ -67,6 +68,9 @@ export class LocalEngine implements Engine {
     const cwd = await realpath(input.cwd);
     const unsafe = await driver.checkWorkspace(cwd);
     if (unsafe !== null) throw new EngineError("invalid_input", unsafe);
+    const grants = { folders: [], domains: [...input.network.domains] };
+    const refusal = await driver.checkGrants(grants);
+    if (refusal !== null) throw new EngineError("invalid_input", refusal);
     const cli = await driver.check();
     if (!cli.ok) throw new EngineError("engine_unavailable", cli.reason);
 
@@ -83,7 +87,7 @@ export class LocalEngine implements Engine {
       title: input.title ?? null,
       cliVersion: cli.version,
       createdAt: new Date().toISOString(),
-      grants: { folders: [], domains: [...input.network.domains] },
+      grants,
     };
     await this.store.create(job, input.prompt);
     await this.ensureRunner(job.id);
@@ -96,13 +100,30 @@ export class LocalEngine implements Engine {
   }
 
   async steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }> {
-    const { state } = await this.read(jobId);
-    await this.send(jobId, text);
-    return { delivery: state.state === "running" ? "queued" : "applied" };
+    const { job, state } = await this.read(jobId);
+    const name = await this.send(jobId, text);
+    if (state.state !== "running") return { delivery: "applied" };
+    if (this.drivers.find((d) => d.provider === job.provider)?.liveSteer) {
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        await pause(deadline);
+        const latest = await this.store.readState(jobId).catch((error: unknown) => {
+          throw unreadable(jobId, error);
+        });
+        if (latest?.taken.includes(name)) return { delivery: "applied" };
+      }
+    }
+    return { delivery: "queued" };
   }
 
   async grant(jobId: string, grants: Grants, text: string): Promise<Grants> {
     const { job, state } = await this.read(jobId);
+    if (visible(state).state === "needs_permission") {
+      throw new EngineError(
+        "invalid_input",
+        `작업 "${jobId}"가 승인을 기다리고 있습니다. approve에 request_id와 decision을 넣어 먼저 답하세요.`,
+      );
+    }
     if (state.state === "running") {
       throw new EngineError(
         "invalid_input",
@@ -124,8 +145,24 @@ export class LocalEngine implements Engine {
     return merged;
   }
 
-  async answer(_jobId: string, _answer: ApprovalAnswer): Promise<AnswerOutcome> {
-    throw new Error("구현되지 않음: LocalEngine.answer");
+  async answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome> {
+    const waiting = (view: AnswerOutcome) =>
+      view.approvals.some((item) => item.id === answer.requestId);
+    if (!waiting(visible((await this.read(jobId)).state))) {
+      throw new EngineError(
+        "invalid_input",
+        `승인 요청 "${answer.requestId}"은 이미 끝났거나 시한이 지났을 수 있습니다. status로 기다리는 요청을 확인하세요.`,
+      );
+    }
+    await this.store.addAnswer(jobId, answer).catch((error: unknown) => {
+      throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
+    });
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const view = visible((await this.read(jobId)).state);
+      if (!waiting(view) || Date.now() >= deadline) return view;
+      await pause(deadline);
+    }
   }
 
   async cancel(jobId: string): Promise<CancelOutcome> {
@@ -138,7 +175,7 @@ export class LocalEngine implements Engine {
     for (;;) {
       const { state } = await this.read(jobId);
       if (state.state !== "running" || Date.now() >= deadline) {
-        return { state: state.state, droppedInstructions: state.droppedInstructions };
+        return { state: visible(state).state, droppedInstructions: state.droppedInstructions };
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -148,7 +185,7 @@ export class LocalEngine implements Engine {
     const { job, state } = await this.read(jobId);
     return {
       jobId,
-      state: state.state,
+      ...visible(state),
       provider: job.provider,
       model: job.model,
       mode: job.mode,
@@ -156,7 +193,6 @@ export class LocalEngine implements Engine {
       createdAt: job.createdAt,
       updatedAt: state.updatedAt,
       error: state.error,
-      approvals: state.approvals ?? [],
       capabilities: {
         liveSteer: this.drivers.find((d) => d.provider === job.provider)?.liveSteer ?? false,
         cancel: true,
@@ -174,7 +210,7 @@ export class LocalEngine implements Engine {
     const finished = state.state === "done" || state.state === "failed";
     return {
       jobId,
-      state: state.state,
+      state: visible(state).state,
       text: finished ? state.text : null,
       error: state.error,
       network: { domains: state.grants.domains },
@@ -184,12 +220,13 @@ export class LocalEngine implements Engine {
 
   async close(): Promise<void> {}
 
-  private async send(jobId: string, text: string, grants?: Grants): Promise<void> {
-    await this.store.addPrompt(jobId, text, grants).catch((error: unknown) => {
+  private async send(jobId: string, text: string, grants?: Grants): Promise<string> {
+    const name = await this.store.addPrompt(jobId, text, grants).catch((error: unknown) => {
       throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
     });
     this.spawns.delete(jobId);
     await this.ensureRunner(jobId);
+    return name;
   }
 
   /** 파일과 잠금으로 지금 상태를 판정한다. inbox를 state보다 먼저 읽어야 그 사이 가져간 지시를 놓치지 않는다. */
@@ -207,8 +244,9 @@ export class LocalEngine implements Engine {
     const entries = await this.store.inbox(jobId);
     const state = (await this.store.readState(jobId)) ?? initialState(job);
     if (entries.some((e) => e.kind === "prompt" && !state.taken.includes(e.name))) {
+      if (state.state === "running" && (await isLocked(jobId))) return { job, state };
       if (await this.ensureRunner(jobId)) {
-        return { job, state: { ...state, state: "running", error: null } };
+        return { job, state: { ...state, state: "running", approvals: [], error: null } };
       }
       const error =
         "실행기가 시작되지 않습니다. PC의 저장소에서 npm run build를 실행하고 1분 뒤 status를 부르면 남은 지시부터 이어서 합니다. 같은 지시를 다시 보내지 마세요.";
@@ -244,10 +282,14 @@ export class LocalEngine implements Engine {
     for (const jobId of await this.store.listJobIds()) {
       const state = await this.store.readState(jobId).catch(() => null);
       if (!state || state.state === "running" || !(Date.parse(state.updatedAt) < limit)) continue;
-      if ((await this.store.inbox(jobId)).length > 0) continue;
+      if ((await this.store.inbox(jobId)).some((entry) => entry.kind !== "answer")) continue;
       const lock = await acquireLock(jobId);
       if (!lock) continue;
       try {
+        // 잠금을 얻기 전에 다른 실행기가 새 턴을 끝냈을 수 있다.
+        const latest = await this.store.readState(jobId);
+        if (!latest || latest.state === "running" || !(Date.parse(latest.updatedAt) < limit))
+          continue;
         await this.store.remove(jobId);
       } finally {
         await lock.release();
@@ -256,7 +298,22 @@ export class LocalEngine implements Engine {
   }
 }
 
+function visible(state: JobStateFile): AnswerOutcome {
+  const approvals = state.state === "running" ? (state.approvals ?? []) : [];
+  return { state: approvals.length ? "needs_permission" : state.state, approvals };
+}
+
+function pause(deadline: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, Math.min(100, deadline - Date.now())));
+}
+
 function notFound(jobId: string): EngineError {
+  if (!isLocalJobId(jobId)) {
+    return new EngineError(
+      "job_not_found",
+      `작업 "${jobId}"는 Paseo로 맡긴 옛 작업이라 볼 수 없습니다. 같은 일을 새로 맡기세요.`,
+    );
+  }
   return new EngineError(
     "job_not_found",
     `작업 "${jobId}"를 찾지 못했습니다(끝난 지 30일이 지난 작업은 지워집니다). assign이 돌려준 작업 ID를 그대로 넣었는지 확인하세요.`,

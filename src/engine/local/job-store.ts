@@ -3,9 +3,16 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { z } from "zod";
 import type { ApprovalAnswer, Grants, PendingApproval, Progress, Refusal } from "../types.js";
 
 export const COMPANY_HOME_ENV = "VOCALOID_HOME";
+
+const answerSchema = z.object({
+  request_id: z.string(),
+  decision: z.enum(["allow", "deny"]),
+  reason: z.string().nullable(),
+});
 
 const JOB_ID = /^vc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -95,8 +102,9 @@ export class JobStore {
     return readJson<JobRecord>(join(this.dir(jobId), "job.json"));
   }
 
-  readState(jobId: string): Promise<JobStateFile | null> {
-    return readJson<JobStateFile>(join(this.dir(jobId), "state.json"));
+  async readState(jobId: string): Promise<JobStateFile | null> {
+    const state = await readJson<JobStateFile>(join(this.dir(jobId), "state.json"));
+    return state && { approvals: [], uncertain: [], ...state };
   }
 
   writeState(jobId: string, state: JobStateFile): Promise<void> {
@@ -113,12 +121,22 @@ export class JobStore {
   }
 
   /** 승인 요청에 대한 답. inbox 종류는 "answer"다. */
-  addAnswer(_jobId: string, _answer: ApprovalAnswer): Promise<string> {
-    throw new Error("구현되지 않음: JobStore.addAnswer");
+  addAnswer(jobId: string, answer: ApprovalAnswer): Promise<string> {
+    const { requestId, decision, reason } = answer;
+    return this.add(jobId, "answer", { request_id: requestId, decision, reason });
   }
 
-  readAnswer(_jobId: string, _name: string): Promise<ApprovalAnswer | null> {
-    throw new Error("구현되지 않음: JobStore.readAnswer");
+  async readAnswer(jobId: string, name: string): Promise<ApprovalAnswer | null> {
+    const raw = await readJson<unknown>(join(this.dir(jobId), "inbox", name)).catch(
+      (error: unknown) => {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      },
+    );
+    const parsed = answerSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const { request_id, decision, reason } = parsed.data;
+    return { requestId: request_id, decision, reason };
   }
 
   async readPrompt(jobId: string, name: string): Promise<string> {
@@ -137,6 +155,7 @@ export class JobStore {
     return names.sort().flatMap((name): InboxEntry[] => {
       if (name.endsWith("-prompt.json")) return [{ name, kind: "prompt" }];
       if (name.endsWith("-cancel.json")) return [{ name, kind: "cancel" }];
+      if (name.endsWith("-answer.json")) return [{ name, kind: "answer" }];
       return [];
     });
   }
@@ -167,7 +186,7 @@ export class JobStore {
     const retired = join(this.jobsDir, `removing-${jobId}`);
     await rename(dir, retired);
     const left = await readdir(join(retired, "inbox")).catch(emptyIfMissing);
-    if (left.length > 0) await rename(retired, dir);
+    if (left.some((name) => !name.endsWith("-answer.json"))) await rename(retired, dir);
     else await rm(retired, { recursive: true, force: true });
   }
 

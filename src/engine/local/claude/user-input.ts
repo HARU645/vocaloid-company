@@ -1,18 +1,44 @@
 // SDK에 넘기는 입력 스트림. 열려 있는 동안 지시를 더 넣을 수 있고, 닫으면 claude가 할 일을 마치고 끝난다.
+import { randomUUID } from "node:crypto";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 export class UserInput implements AsyncIterable<SDKUserMessage> {
+  private readonly queue: SDKUserMessage[] = [];
+  private closed = false;
+  private wake?: () => void;
+
   /** 넣은 메시지의 uuid. 이미 닫혔으면 넣지 않고 null. */
-  push(_text: string): string | null {
-    throw new Error("구현되지 않음: UserInput.push");
+  push(text: string): string | null {
+    if (this.closed) return null;
+    const uuid = randomUUID();
+    this.queue.push({
+      type: "user",
+      uuid,
+      message: { role: "user", content: text },
+      parent_tool_use_id: null,
+      priority: "next",
+    });
+    this.wake?.();
+    return uuid;
   }
 
   /** 이미 넣은 것은 전달된다. 여러 번 불러도 된다. */
   close(): void {
-    throw new Error("구현되지 않음: UserInput.close");
+    this.closed = true;
+    this.wake?.();
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
-    throw new Error("구현되지 않음: UserInput 반복");
+  async *[Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    while (true) {
+      const message = this.queue.shift();
+      if (message) yield message;
+      else if (this.closed) return;
+      else {
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+        });
+        delete this.wake;
+      }
+    }
   }
 }

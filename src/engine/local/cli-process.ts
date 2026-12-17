@@ -1,5 +1,6 @@
 // 일꾼 CLI의 환경 변수와 프로세스. 어디에서 실행기가 떠도 같게 돌고, 끝나면 자식까지 남지 않게 한다.
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
+import { join } from "node:path";
 
 export type CliProcess = ChildProcessWithoutNullStreams;
 
@@ -21,21 +22,58 @@ export const INHERITED_ENV =
 
 /** INHERITED_ENV에 맞는 이름을 뺀 환경에 extra를 더한다. */
 export function workerEnv(
-  _extra: Readonly<Record<string, string>>,
-  _base: NodeJS.ProcessEnv = process.env,
+  extra: Readonly<Record<string, string>>,
+  base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  throw new Error("구현되지 않음: workerEnv");
+  const overrides = new Set(Object.keys(extra).map((name) => name.toUpperCase()));
+  const kept = Object.entries(base).filter(
+    ([name]) => !INHERITED_ENV.test(name) && !overrides.has(name.toUpperCase()),
+  );
+  return { ...Object.fromEntries(kept), ...extra };
 }
 
 /** stdin, stdout, stderr를 파이프로 열고 창 없이 띄운다. killTree가 자식까지 찾을 수 있게 띄운다. */
-export const launchCli: LaunchCli = (_input) => {
-  throw new Error("구현되지 않음: launchCli");
-};
+export const launchCli: LaunchCli = ({ exe, args, cwd, env }) =>
+  spawn(exe, args, {
+    cwd,
+    env,
+    stdio: "pipe",
+    shell: false,
+    windowsHide: true,
+    detached: process.platform !== "win32",
+  });
 
 /**
  * launchCli로 띄운 프로세스와 그 자식을 모두 끄고, 끝난 것을 확인한 뒤 돌아온다(최대 5초). 던지지 않는다.
  * 부모가 먼저 죽으면 자식을 찾을 수 없으므로 CLI가 살아 있을 때 부른다(실측).
  */
-export async function killTree(_child: CliProcess): Promise<void> {
-  throw new Error("구현되지 않음: killTree");
+export async function killTree(child: CliProcess): Promise<void> {
+  const { pid } = child;
+  if (!pid || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    function finish() {
+      clearTimeout(timer);
+      child.off("exit", finish);
+      resolve();
+    }
+    const timer = setTimeout(finish, 5000);
+    child.once("exit", finish);
+    try {
+      if (process.platform === "win32") {
+        const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+        execFile(
+          taskkill,
+          ["/PID", String(pid), "/T", "/F"],
+          { windowsHide: true, timeout: 5000 },
+          (error) => {
+            if (error) finish();
+          },
+        );
+      } else {
+        process.kill(-pid, "SIGKILL");
+      }
+    } catch {
+      finish();
+    }
+  });
 }

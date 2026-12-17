@@ -19,18 +19,60 @@ export interface OptionsInput {
   spawn: NonNullable<Options["spawnClaudeCodeProcess"]>;
 }
 
-export function buildOptions(_input: OptionsInput): Options {
-  throw new Error("구현되지 않음: buildOptions");
+export function buildOptions(input: OptionsInput): Options {
+  const { job, grants, conversation, effort, exe, env, permissions, spawn } = input;
+  const open = grants.domains.length > 0;
+  const files = ["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"];
+  return {
+    cwd: job.cwd,
+    env,
+    pathToClaudeCodeExecutable: exe,
+    spawnClaudeCodeProcess: spawn,
+    model: job.model ?? DEFAULT_MODEL,
+    ...(effort === undefined ? {} : { effort }),
+    ...(conversation.resume ? { resume: conversation.id } : { sessionId: conversation.id }),
+    systemPrompt: { type: "preset", preset: "claude_code", append: job.systemPrompt ?? "" },
+    permissionMode: "acceptEdits",
+    settingSources: ["project"],
+    strictMcpConfig: true,
+    mcpServers: {},
+    settingsDelivery: "initialize",
+    settings: { autoMemoryEnabled: false, ...(open ? { disableAllHooks: true } : {}) },
+    tools: open
+      ? ["Task", ...files, "WebFetch"]
+      : ["Task", "TaskStop", "Bash", "PowerShell", ...files, "Skill"],
+    disallowedTools: open
+      ? ["Bash", "PowerShell", "Monitor", "WebSearch"]
+      : ["WebFetch", "WebSearch"],
+    allowedTools: open ? [] : ["Bash", "PowerShell"],
+    additionalDirectories: grants.folders.filter((f) => f.access === "write").map((f) => f.path),
+    ...permissions,
+  };
 }
 
 /** 틀린 값을 주면 CLI가 조용히 medium으로 돌기 때문에(실측) 먼저 거른다. null은 값을 주지 않은 것이다. */
 export function parseEffort(
-  _thinking: string | null,
+  thinking: string | null,
 ): { ok: true; effort: EffortLevel | undefined } | { ok: false; reason: string } {
-  throw new Error("구현되지 않음: parseEffort");
+  switch (thinking) {
+    case null:
+      return { ok: true, effort: undefined };
+    case "low":
+    case "medium":
+    case "high":
+    case "xhigh":
+    case "max":
+      return { ok: true, effort: thinking };
+    default:
+      return {
+        ok: false,
+        reason: `Claude의 사고 수준 "${thinking}"은 지원하지 않습니다. low, medium, high, xhigh, max 중 하나를 고르세요.`,
+      };
+  }
 }
 
 /** 도메인을 연 턴에만 웹을 읽는 방법을 지시문 앞에 붙인다. 시스템 프롬프트는 첫 턴의 것이 계속 쓰여 나중에 연 도메인을 알릴 수 없다(실측). */
-export function turnPrompt(_prompt: string, _grants: Grants): string {
-  throw new Error("구현되지 않음: turnPrompt");
+export function turnPrompt(prompt: string, grants: Grants): string {
+  if (!grants.domains.length) return prompt;
+  return `[웹 페이지는 Agent 도구로 web-fetch 서브에이전트에게 맡겨 읽는다. 직접 WebFetch를 부르면 실패한다. 열린 도메인: ${grants.domains.join(", ")}]\n\n${prompt}`;
 }

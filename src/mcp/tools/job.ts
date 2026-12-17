@@ -1,11 +1,12 @@
 // 맡긴 일 하나를 보고 다루는 도구.
 import * as z from "zod";
+import { approvalView } from "../approvals.js";
 import { NETWORK_OUTPUT } from "../instructions.js";
 import { run } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
 const jobIdInput = z.object({
-  job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),
+  job_id: z.string().min(1).describe("일을 맡길 때 받은 작업 ID"),
 });
 
 export const registerJobTools: RegisterTools = (server, { engine }) => {
@@ -13,7 +14,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
     "status",
     {
       title: "작업 상태",
-      description: `맡긴 일 하나의 상태를 자세히 본다. state: running, needs_permission(일꾼이 권한 승인을 기다림), done, failed, cancelled. 끝나기를 기다릴 때는 이 도구를 반복해 부르지 말고 wait를 쓴다. progress는 마지막 도구, 도구 호출 수, 마지막 움직임 시각이고 gemini만 기록한다. edited는 파일 도구로 고친 파일이고 셸로 고친 것은 빠진다. ${NETWORK_OUTPUT}`,
+      description: `작업 하나의 현재 상태를 확인한다. needs_permission이면 approvals에 답을 기다리는 요청이 있다. progress는 마지막 도구, 호출 수, 마지막 활동 시각이다. edited에는 파일 도구로 고친 파일만 나온다. ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -32,6 +33,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
           error: s.error,
           capabilities: { live_steer: s.capabilities.liveSteer, cancel: s.capabilities.cancel },
           network: s.network,
+          approvals: s.approvals.map(approvalView),
           progress: s.progress && {
             last_tool: s.progress.lastTool,
             tool_calls: s.progress.toolCalls,
@@ -48,7 +50,8 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
     "result",
     {
       title: "작업 결과",
-      description: `끝난 일의 마지막 답변을 받는다. 아직 진행 중이면 text 없이 state만 돌려준다. 기다리지 않는다. wait가 이미 답변을 돌려줬다면 다시 부를 필요가 없다. ${NETWORK_OUTPUT}`,
+      description:
+        "마지막 답변을 다시 읽는다. 진행 중이면 기다리지 않고 text에 null을 돌려준다. 승인을 기다리는 요청은 status로 본다.",
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -69,11 +72,11 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
   server.registerTool(
     "steer",
     {
-      title: "진행 중인 일에 지시 덧붙이기",
+      title: "같은 대화에 지시 덧붙이기",
       description:
-        "맡긴 일에 지시를 덧붙인다. delivery가 applied면 진행 중인 턴에 바로 들어갔고, queued면 지금 턴이 끝난 뒤 처리된다. 방향을 완전히 바꿀 때는 cancel 후 새로 맡기는 편이 낫다.",
+        "진행 중인 일에 지시를 보태거나 끝난 일을 같은 대화로 잇는다. delivery가 applied면 지시를 전달했거나 새 턴을 시작했다. queued면 지시를 접수했지만 현재 턴에 전달됐는지 확인되지 않았다. 같은 지시를 다시 보내지 않는다.",
       inputSchema: z.object({
-        job_id: z.string().min(1).describe("assign 또는 assign_many가 돌려준 작업 ID"),
+        job_id: z.string().min(1).describe("일을 맡길 때 받은 작업 ID"),
         text: z.string().min(1).describe("덧붙일 지시문"),
       }),
     },

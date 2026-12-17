@@ -22,7 +22,7 @@ export type FetchHandler = (request: Request) => Promise<Response>;
 
 export function createHttpHandler(options: HttpHandlerOptions): FetchHandler {
   const { engine, verify, publicHostname, serverOptions, log = () => {} } = options;
-  // 요청마다 서버를 새로 만든다. 작업 상태는 엔진(Paseo)에 있어 서버에 남길 것이 없다.
+  // 요청마다 서버를 새로 만든다. 작업 상태는 실행기가 작업 폴더에 남긴다.
   const mcp = createMcpHandler(() => createServer(engine, serverOptions), {
     onerror: (error) => log(`MCP 오류: ${error.message}`),
   });

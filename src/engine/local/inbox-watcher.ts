@@ -17,24 +17,83 @@ export interface InboxWatcherOptions {
 }
 
 export class InboxWatcher {
-  constructor(_options: InboxWatcherOptions) {}
+  private names: string[];
+  private receiver: { steer: SteerTurn } | null = null;
+  private stopped = false;
+  private timer: NodeJS.Timeout | undefined;
+  private polling: Promise<void> | undefined;
 
-  /** 이 턴이 가져간 지시. initial과 도는 중에 넘긴 것을 합친 값이다 */
+  constructor(private readonly options: InboxWatcherOptions) {
+    this.names = [...options.initial];
+  }
+
   get taken(): readonly string[] {
-    throw new Error("구현되지 않음: InboxWatcher.taken");
+    return this.names;
   }
 
   start(): void {
-    throw new Error("구현되지 않음: InboxWatcher.start");
+    if (this.stopped || this.timer) return;
+    this.timer = setInterval(() => {
+      if (this.polling || this.stopped) return;
+      this.polling = this.poll()
+        .catch(() => undefined)
+        .finally(() => {
+          this.polling = undefined;
+        });
+    }, this.options.pollMs);
   }
 
-  /** TurnInput.onSteerable로 넘긴다. */
-  setSteer(_steer: SteerTurn | null): void {
-    throw new Error("구현되지 않음: InboxWatcher.setSteer");
+  setSteer(steer: SteerTurn | null): void {
+    this.receiver = steer ? { steer } : null;
   }
 
-  /** 하던 처리를 마치고 멈춘다. 돌아온 뒤에는 state.json과 inbox를 건드리지 않는다. */
-  stop(): Promise<void> {
-    throw new Error("구현되지 않음: InboxWatcher.stop");
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearInterval(this.timer);
+    await this.polling;
+  }
+
+  private async poll(): Promise<void> {
+    const { store, jobId, initial, desk, onCancel } = this.options;
+    const entries = await store.inbox(jobId);
+    const newest = initial.at(-1) ?? "";
+    if (entries.some((entry) => entry.kind === "cancel" && entry.name > newest)) {
+      this.stopped = true;
+      clearInterval(this.timer);
+      onCancel();
+      return;
+    }
+
+    for (const { name, kind } of entries) {
+      if (kind !== "answer") continue;
+      const answer = await store.readAnswer(jobId, name);
+      if (answer) await desk.answer(answer);
+      await store.archive(jobId, [name]);
+    }
+    await desk.expire();
+
+    for (const { name, kind } of entries) {
+      if (kind !== "prompt" || this.names.includes(name)) continue;
+      if (!this.receiver || this.stopped || (await store.readGrants(jobId, name))) return;
+      const text = await store.readPrompt(jobId, name);
+      if (!(await this.deliver(name, text))) return;
+    }
+  }
+
+  private async deliver(id: string, text: string): Promise<boolean> {
+    const receiver = this.receiver;
+    if (!receiver || this.stopped) return false;
+    const next = [...this.names, id];
+    await this.options.saveTaken(next);
+    if (this.receiver === receiver && !this.stopped) {
+      if (await receiver.steer({ id, text })) {
+        this.names = next;
+        return true;
+      }
+      // 응답을 기다리는 동안 새로 열린 수신 함수는 유지한다.
+      if (this.receiver === receiver) this.receiver = null;
+    }
+    await this.options.saveTaken([...this.names]);
+    return false;
   }
 }

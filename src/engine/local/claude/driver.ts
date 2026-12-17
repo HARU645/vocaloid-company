@@ -1,9 +1,12 @@
 // Claude 드라이버. 전용 claude를 Agent SDK로 턴마다 새로 띄운다.
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { Grants, ModeCheck } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
 import { type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
-import type { QueryFn } from "./session.js";
+import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
+import { type QueryFn, runSession } from "./session.js";
 
 export const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_MODE = "acceptEdits";
@@ -28,23 +31,80 @@ export class ClaudeDriver implements WorkerDriver {
     return this.options.launch ?? launchCli;
   }
 
+  private get home(): string {
+    return join(this.companyHome, "worker-homes", "claude");
+  }
+
   async check(): Promise<{ ok: true; version: string } | { ok: false; reason: string }> {
-    throw new Error("구현되지 않음: ClaudeDriver.check");
+    return this.usable((await this.versions.current())?.version);
   }
 
-  checkMode(_mode?: string): ModeCheck {
-    throw new Error("구현되지 않음: ClaudeDriver.checkMode");
+  private async usable(version: string | undefined): ReturnType<ClaudeDriver["check"]> {
+    if (!version || !supported(version))
+      return {
+        ok: false,
+        reason: `Claude CLI ${MIN_CLAUDE_VERSION} 이상이 필요합니다. 저장소에서 npm run install:claude를 실행하세요.`,
+      };
+    const login = await stat(join(this.home, ".credentials.json")).catch(() => null);
+    if (!login?.isFile())
+      return {
+        ok: false,
+        reason: `Claude 일꾼의 로그인 파일이 없습니다. PowerShell에서 $env:CLAUDE_CONFIG_DIR='${this.home.replaceAll("'", "''")}' 설정 후 claude auth login을 실행하세요.`,
+      };
+    return { ok: true, version };
   }
 
-  async checkWorkspace(_cwd: string): Promise<string | null> {
-    throw new Error("구현되지 않음: ClaudeDriver.checkWorkspace");
+  checkMode(mode?: string): ModeCheck {
+    if (mode === undefined || mode === CLAUDE_MODE) return { ok: true, mode: CLAUDE_MODE };
+    const why =
+      mode === "auto" || mode === "bypassPermissions"
+        ? "무인 승인으로 권한 검사를 건너뛸 수 있어 허용하지 않습니다"
+        : "지원하지 않습니다";
+    return {
+      ok: false,
+      reason: `Claude 모드 "${mode}"는 ${why}. mode를 빼거나 ${CLAUDE_MODE}를 쓰세요.`,
+    };
   }
 
-  async checkGrants(_grants: Grants): Promise<string | null> {
-    throw new Error("구현되지 않음: ClaudeDriver.checkGrants");
+  async checkWorkspace(cwd: string): Promise<string | null> {
+    return homeOverlapReason(this.companyHome, cwd);
   }
 
-  async runTurn(_input: TurnInput): Promise<TurnOutcome> {
-    throw new Error("구현되지 않음: ClaudeDriver.runTurn");
+  async checkGrants(grants: Grants): Promise<string | null> {
+    return unsafeWriteReason(this.companyHome, grants);
   }
+
+  async runTurn(input: TurnInput): Promise<TurnOutcome> {
+    const { job, grants, signal } = input;
+    const fail = (error: string): TurnOutcome => ({
+      outcome: signal.aborted ? "cancelled" : "failed",
+      conversationId: input.conversationId,
+      text: null,
+      error: signal.aborted ? null : error,
+      refusals: [],
+    });
+    const unsafe =
+      (await movedReason(job.cwd)) ??
+      (await this.checkWorkspace(job.cwd)) ??
+      (await this.checkGrants(grants));
+    if (unsafe !== null) return fail(unsafe);
+    const cli = await this.usable((await this.versions.forJob(job.cliVersion))?.version);
+    if (!cli.ok) return fail(cli.reason);
+    return runSession(input, {
+      ...this.options,
+      launch: this.launch,
+      exe: this.versions.exePath(cli.version),
+      home: this.home,
+    });
+  }
+}
+
+function supported(version: string): boolean {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!parts) return false;
+  for (const [index, min] of MIN_CLAUDE_VERSION.split(".").entries()) {
+    const difference = Number(parts[index + 1]) - Number(min);
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
 }

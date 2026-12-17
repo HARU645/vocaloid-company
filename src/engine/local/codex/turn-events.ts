@@ -1,9 +1,41 @@
 // app-server의 알림을 모아 진행 상황, 고친 파일, 턴의 결과로 바꾼다. 프로세스를 모르는 순수한 기록이다.
+import { z } from "zod";
 import type { Progress } from "../../types.js";
-import type { FileChange, Turn } from "./protocol.js";
+import type { FileChange, Notifications, Turn } from "./protocol.js";
 
 export type TurnResult =
   { state: "done"; text: string } | { state: "interrupted" } | { state: "failed"; error: string };
+
+const itemEvent = z.object({
+  threadId: z.string(),
+  item: z.looseObject({ type: z.string() }),
+});
+const fileChanges = z.array(
+  z.object({
+    path: z.string(),
+    kind: z.object({ type: z.enum(["add", "delete", "update"]) }),
+  }),
+);
+const message = z.object({
+  type: z.literal("agentMessage"),
+  text: z.string(),
+  phase: z.string().nullish(),
+});
+const tools = new Set(["commandExecution", "fileChange", "webSearch", "imageView"]);
+
+function failure(error: Turn["error"]): string {
+  switch (error?.codexErrorInfo) {
+    case "unauthorized":
+      return "Codex 인증에 실패했습니다. 일꾼의 CODEX_HOME으로 다시 로그인하세요.";
+    case "usageLimitExceeded":
+    case "rateLimitExceeded":
+      return "Codex 사용량 한도에 도달했습니다. 한도가 풀리면 다시 시도하세요.";
+    case "modelNotFound":
+      return "Codex에서 모델을 찾을 수 없습니다. 모델 이름을 확인하세요.";
+    default:
+      return `Codex 작업에 실패했습니다(${error?.message || "원인 불명"}). 오류를 확인한 뒤 다시 시도하세요.`;
+  }
+}
 
 export class TurnEvents {
   progress: Progress = { lastTool: null, toolCalls: 0, lastActivityAt: null };
@@ -17,16 +49,68 @@ export class TurnEvents {
     readonly now: () => string = () => new Date().toISOString(),
   ) {}
 
-  accept(_method: string, _params: unknown): void {
-    throw new Error("구현되지 않음: TurnEvents.accept");
+  private readonly changes = new Map<string, FileChange[]>();
+  private final: string | undefined;
+  private fallback: string | undefined;
+
+  accept(method: string, params: unknown): void {
+    if (method === "turn/completed") {
+      const event = params as Notifications["turn/completed"] | null;
+      if (event?.threadId === this.threadId && event.turn?.status) this.completed ??= event.turn;
+      return;
+    }
+    if (method !== "item/started" && method !== "item/completed") return;
+    const event = itemEvent.safeParse(params).data;
+    if (!event) return;
+    const { item } = event;
+    const started = method === "item/started";
+    const tool = started && (tools.has(item.type) || item.type.endsWith("ToolCall"));
+    this.progress = {
+      lastActivityAt: this.now(),
+      lastTool: tool ? item.type : this.progress.lastTool,
+      toolCalls: this.progress.toolCalls + (tool ? 1 : 0),
+    };
+    if (item.type === "fileChange") {
+      const files = fileChanges.safeParse(item.changes).data;
+      if (!files) return;
+      if (started && typeof item.id === "string") this.changes.set(item.id, files);
+      if (!started && item.status === "completed") {
+        for (const file of files) this.edited.add(file.path);
+      }
+    }
+    if (!started && event.threadId === this.threadId && item.type === "agentMessage") {
+      const msg = message.safeParse(item).data;
+      if (msg?.phase === "final_answer") this.final = msg.text;
+      if (msg && msg.phase == null) this.fallback = msg.text;
+    }
   }
 
-  filesOf(_itemId: string): readonly FileChange[] {
-    throw new Error("구현되지 않음: TurnEvents.filesOf");
+  filesOf(itemId: string): readonly FileChange[] {
+    return this.changes.get(itemId) ?? [];
   }
 
   /** completed가 null이면 app-server가 도중에 끝난 것이다. stderr는 이유를 덧붙일 때만 쓴다. */
-  finish(_stderr: string): TurnResult {
-    throw new Error("구현되지 않음: TurnEvents.finish");
+  finish(stderr: string): TurnResult {
+    const turn = this.completed;
+    if (!turn)
+      return {
+        state: "failed",
+        error: `Codex가 턴을 마치기 전에 종료됐습니다${stderr ? `(${stderr})` : ""}. 다시 시도하세요.`,
+      };
+    if (turn.status === "interrupted") return { state: "interrupted" };
+    if (turn.status !== "completed") return { state: "failed", error: failure(turn.error) };
+    let summary: string | undefined;
+    for (const item of turn.items ?? []) {
+      if (item?.type !== "agentMessage") continue;
+      const msg = message.safeParse(item).data;
+      if (msg && msg.phase !== "commentary") summary = msg.text;
+    }
+    const text = this.final ?? summary ?? this.fallback;
+    if (!text?.trim())
+      return {
+        state: "failed",
+        error: "Codex의 최종 답변이 비어 있습니다. steer로 답변을 다시 요청하세요.",
+      };
+    return { state: "done", text };
   }
 }
