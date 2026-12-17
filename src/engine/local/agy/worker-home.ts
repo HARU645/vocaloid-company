@@ -27,6 +27,7 @@ subagent: false
 You are Rin, an implementation worker. Another assistant hands you the task and reads your final answer; nobody can reply while you work.
 
 - Work inside the current folder. Files outside it and the internet are closed unless the task says they were opened.
+- When a command's output is truncated, you can read the full output file the tool points to.
 - If something is refused or blocked, do not look for a way around it. Finish what you can.
 - Do not commit. The assistant that gave you the task commits.
 - Always end with a final answer: what you changed, the checks you ran and their results, and everything that was refused with its exact path or domain.
@@ -66,6 +67,16 @@ function record(file, value) {
   if (file) fs.appendFileSync(file, JSON.stringify(value) + "\\n");
 }
 
+// 자기 대화의 명령 출력 폴더. 대화 ID는 agy가 시작한 뒤에야 알려지므로 드라이버가 파일로 넘긴다.
+function ownOutput() {
+  try {
+    const dir = fs.readFileSync(process.env.VC_OWN_OUTPUT, "utf8").trim();
+    return dir === "" ? [] : [dir];
+  } catch {
+    return [];
+  }
+}
+
 function judge(event, grants) {
   const call = event.toolCall ?? {};
   const args = call.args ?? {};
@@ -81,7 +92,8 @@ function judge(event, grants) {
   if (write && target.split(path.sep).some((part) => part.toLowerCase() === ".git")) {
     return { kind, target, reason: "Git metadata is read-only: " + target };
   }
-  const open = grants.folders.filter((f) => !write || f.access === "write").map((f) => real(f.path));
+  const granted = grants.folders.filter((f) => !write || f.access === "write").map((f) => f.path);
+  const open = [...granted, ...(write ? [] : ownOutput())].map(real);
   if ([cwd, ...open].some((root) => inside(root, target))) {
     if (write) record(process.env.VC_EDITS, target);
     return null;
@@ -99,6 +111,22 @@ process.stdin.on("end", () => {
   process.stdout.write(JSON.stringify({ decision: "deny", reason }));
 });
 `;
+
+/**
+ * agy는 잘린 명령 출력 전체를 이 폴더에 두고 경로를 알려 준다(2026-12-17 실측, agy 1.5.32).
+ * 같은 brain 폴더에 다른 작업의 대화 기록이 있어서 이 대화의 이 폴더만 연다.
+ */
+export function ownOutputDir(home: string, conversationId: string): string {
+  return join(
+    home,
+    ".gemini",
+    "antigravity-cli",
+    "brain",
+    conversationId,
+    ".system_generated",
+    "steps",
+  );
+}
 
 export function workerHome(companyHome: string): string {
   return join(companyHome, "worker-homes", "gemini");
