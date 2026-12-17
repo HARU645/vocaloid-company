@@ -109,3 +109,11 @@
 - ChatGPT에서 커넥터를 새로고침하고 새 대화를 연다. `approve`의 입력과 설명이 바뀌었다.
 - Claude 앱과 ChatGPT 앱이 서버를 띄운 경우, 폰 채팅만으로 처음부터 끝까지 하는 경우.
 - 1시간이 지나 승인 요청이 저절로 거절되는 것. 시간을 줄인 테스트로만 봤다.
+
+## M13. Gemini API 한도 대응과 실패한 작업 복구
+
+- 명세는 `docs/m13-spec.md`, 결정은 `docs/decisions.md`의 M13 절에 있다.
+- 상태: 구현과 테스트를 브랜치 `claude/project-thread-qtmj3p`에 올렸다(2026-12-17). 병합과 배포는 하루의 확인을 기다린다.
+- 테스트는 구현하지 않은 에이전트(Claude 하위 에이전트)가 명세만 보고 썼다(새 61개, M11 테스트 5개를 M13 동작으로 고침). 구현이 명세와 어긋난 곳은 나오지 않았다.
+- 테스트하지 않은 것: `state.json`의 최근 오류 5개, `status`와 `usage` 도구의 새 칸 출력.
+- 남은 확인: 하루 PC에서 짧은 공개 영상으로 완료, 후속 질문, `status`의 `phase`·`requests`, `usage`의 `requests`. 실제로 한도에 걸리면 `events.jsonl`의 `gemini_api_error` 원문으로 분류 표를 맞춘다.

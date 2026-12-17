@@ -118,6 +118,22 @@ function makeDriver(
   return { driver: new GeminiApiDriver(home, { fetch: api.fetch, sleep, env }), sleep };
 }
 
+/** M13부터 다시 만들기를 기다리므로, 기다린 만큼 시계가 가는 가짜 시계를 넣는다 */
+function makeClockedDriver(home: string, api: ReturnType<typeof fakeApi>) {
+  let t = Date.parse("2026-12-17T13:30:00.000Z");
+  const sleep = vi.fn(async (ms: number, signal: AbortSignal) => {
+    if (!signal.aborted) t += ms;
+  });
+  const driver = new GeminiApiDriver(home, {
+    fetch: api.fetch,
+    sleep,
+    env: { GEMINI_API_KEY: KEY },
+    now: () => t,
+    random: () => 0.5,
+  });
+  return { driver, sleep };
+}
+
 // ---------- 턴 입력 ----------
 
 function jobRecord(overrides: Partial<JobRecord> = {}): JobRecord {
@@ -580,8 +596,9 @@ describe("GeminiApiDriver.runTurn: 중단", () => {
     const outcome = await driver.runTurn(turn.input);
 
     expect(outcome.outcome).toBe("cancelled");
-    expect(outcome.conversationId).toBe(ID);
-    expect(turn.conversations).toContain(ID);
+    // M13: 중단된 interaction의 ID는 이을 수 없으므로 돌려주지도 알리지도 않는다
+    expect(outcome.conversationId).toBeNull();
+    expect(turn.conversations).not.toContain(ID);
     const cancels = api.cancels();
     expect(cancels).toHaveLength(1);
     expect(cancels[0]?.url.split("?")[0]).toBe(`${BASE}/${ID}/cancel`);
@@ -611,7 +628,8 @@ describe("GeminiApiDriver.runTurn: 중단", () => {
 // ---------- HTTP 오류와 다시 부르기 ----------
 
 describe("GeminiApiDriver.runTurn: HTTP 오류", () => {
-  it.each([429, 401, 403, 400, 404])(
+  // M13: 429는 분당 한도로 보고 다시 만든다(아래 따로 본다)
+  it.each([401, 403, 400, 404])(
     "만드는 POST가 %i이면 다시 보내지 않고 한국어 안내로 실패한다",
     async (status) => {
       const home = await temporaryDir();
@@ -633,6 +651,25 @@ describe("GeminiApiDriver.runTurn: HTTP 오류", () => {
     },
   );
 
+  it("만드는 POST가 계속 429이면 세 번 다시 만든 뒤 한국어 안내로 실패한다(M13)", async () => {
+    const home = await temporaryDir();
+    const api = fakeApi({
+      create: json(429, {
+        error: { code: 429, message: `api said 429 for key ${KEY}`, status: "X" },
+      }),
+    });
+    const { driver } = makeClockedDriver(home, api);
+    const turn = turnInput();
+    const outcome = await driver.runTurn(turn.input);
+
+    expect(outcome.outcome).toBe("failed");
+    expect(outcome.error).toMatch(KOREAN);
+    expect(outcome.error).not.toContain(KEY);
+    for (const line of turn.raw) expect(line).not.toContain(KEY);
+    expect(api.creates()).toHaveLength(4);
+    expect(api.gets()).toHaveLength(0);
+  });
+
   it("400이면 API의 오류 메시지를 붙인다", async () => {
     const home = await temporaryDir();
     const api = fakeApi({
@@ -650,17 +687,22 @@ describe("GeminiApiDriver.runTurn: HTTP 오류", () => {
     expect(outcome.error).toContain("Video is private or unavailable");
   });
 
-  it("만드는 POST가 500이거나 네트워크 오류여도 다시 보내지 않는다", async () => {
-    const home = await temporaryDir();
-    for (const create of [json(503, { error: { code: 503, message: "busy" } }), networkError()]) {
+  // M13: 만드는 POST도 오류 종류별 횟수만큼 다시 만든다. 503은 busy(3번), 네트워크 오류는 transient(1번)
+  it.each([
+    ["503", json(503, { error: { code: 503, message: "busy" } }), 4],
+    ["네트워크 오류", networkError(), 2],
+  ] as const)(
+    "만드는 POST가 %s이면 정한 횟수만큼만 다시 만든다",
+    async (_name, create, creates) => {
+      const home = await temporaryDir();
       const api = fakeApi({ create });
-      const { driver } = makeDriver(home, api);
+      const { driver } = makeClockedDriver(home, api);
       const outcome = await driver.runTurn(turnInput().input);
       expect(outcome.outcome).toBe("failed");
       expect(outcome.error).not.toContain(KEY);
-      expect(api.creates()).toHaveLength(1);
-    }
-  });
+      expect(api.creates()).toHaveLength(creates);
+    },
+  );
 
   it("기다리는 GET의 500과 네트워크 오류는 세 번까지 다시 불러 잇는다", async () => {
     const home = await temporaryDir();
@@ -681,22 +723,33 @@ describe("GeminiApiDriver.runTurn: HTTP 오류", () => {
     expect(api.gets()).toHaveLength(4);
   });
 
-  it("GET이 계속 500이면 몇 번 뒤 실패로 끝내고 키를 드러내지 않는다", async () => {
+  // M13: GET을 세 번 다시 불러도 실패하면 cancel을 보내고 transient로 한 번 다시 만든다
+  it("GET이 계속 500이면 cancel 뒤 한 번 다시 만들고, 그래도 안 되면 실패로 끝내고 키를 드러내지 않는다", async () => {
     const home = await temporaryDir();
     const api = fakeApi({
       create: inProgress(),
       polls: [json(500, { error: { code: 500, message: "internal" } })],
     });
-    const { driver } = makeDriver(home, api);
+    const { driver } = makeClockedDriver(home, api);
     const turn = turnInput();
     const outcome = await driver.runTurn(turn.input);
     expect(outcome.outcome).toBe("failed");
     expect(outcome.error).toMatch(KOREAN);
     expect(outcome.error).not.toContain(KEY);
     for (const line of turn.raw) expect(line).not.toContain(KEY);
-    expect(api.gets().length).toBeGreaterThanOrEqual(2);
-    expect(api.gets().length).toBeLessThanOrEqual(4);
-    expect(api.creates()).toHaveLength(1);
+    expect(api.creates()).toHaveLength(2);
+    expect(api.cancels()).toHaveLength(2);
+    expect(api.gets().length).toBeGreaterThanOrEqual(4);
+    expect(api.gets().length).toBeLessThanOrEqual(8);
+    // 다시 만들기 전에 앞 interaction에 cancel을 보낸다
+    const order = api.requests.map((r) =>
+      r.method === "GET"
+        ? "get"
+        : new URL(r.url).pathname.endsWith("/cancel")
+          ? "cancel"
+          : "create",
+    );
+    expect(order.indexOf("cancel")).toBeLessThan(order.lastIndexOf("create"));
   });
 });
 
@@ -731,7 +784,16 @@ describe("GeminiApiDriver 사용량", () => {
 
     const read = driver.usageReader();
     const counted = turn.raw.map(read).filter((u) => u !== null);
-    expect(counted).toEqual([{ input: 850, cacheRead: 200, cacheWrite: 0, output: 400 }]);
+    // M13: 만들기 요청 줄(gemini_api_request)도 요청 한 번으로 센다
+    expect(counted).toHaveLength(2);
+    expect(counted).toContainEqual({ input: 850, cacheRead: 200, cacheWrite: 0, output: 400 });
+    expect(counted).toContainEqual({
+      input: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 0,
+      requests: 1,
+    });
   });
 
   it("usageReader는 없는 칸을 0으로 보고 다른 줄은 무시한다", async () => {
