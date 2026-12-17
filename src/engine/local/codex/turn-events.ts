@@ -92,7 +92,7 @@ export class TurnEvents {
     if (turn.status === "interrupted") return { state: "interrupted" };
     if (turn.status !== "completed") return { state: "failed", error: failure(turn.error) };
     let summary: string | undefined;
-    for (const item of turn.items ?? []) {
+    for (const item of turn.items) {
       const msg = agentMessage.safeParse(item).data;
       if (msg && msg.phase !== "commentary") summary = msg.text;
     }

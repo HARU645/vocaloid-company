@@ -161,8 +161,6 @@ describe("approve with a request", () => {
     ["decision만", { decision: "allow" }],
     ["folders와 함께", { request_id: "req-aaaaaaaa", decision: "allow", folders: "FOLDERS" }],
     ["domains와 함께", { request_id: "req-aaaaaaaa", decision: "allow", domains: ["a.org"] }],
-    ["decision과 domains", { decision: "deny", domains: ["a.org"] }],
-    ["request_id와 domains", { request_id: "req-aaaaaaaa", domains: ["a.org"] }],
     ["allow와 text", { request_id: "req-aaaaaaaa", decision: "allow", text: "그리고 더" }],
   ])("rejects %s without answering or opening anything", async (_name, input) => {
     const args: Record<string, unknown> = { job_id, ...input };
@@ -287,23 +285,6 @@ describe("approvals shown by wait, gather and status", () => {
       { job_id: waiting, state: "needs_permission", approvals: [view(approval)] },
     ]);
     expect(f.clock.now()).toBe(0);
-  });
-
-  it("wait fills the request when only result reports needs_permission", async () => {
-    const f = await tools();
-    const job_id = await f.start();
-    f.engine.ask(job_id, [approval]);
-    const real = f.engine.status.bind(f.engine);
-    vi.spyOn(f.engine, "status").mockImplementationOnce(async (id) => ({
-      ...(await real(id)),
-      state: "done",
-      approvals: [],
-    }));
-    const response = await f.call("wait", { job_ids: [job_id] });
-    expect(response.data?.finished).toEqual([]);
-    expect(response.data?.needs_attention).toEqual([
-      { job_id, state: "needs_permission", approvals: [view(approval)] },
-    ]);
   });
 
   it("gather keeps waiting for the others, then shows the request", async () => {

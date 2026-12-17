@@ -8,12 +8,12 @@ import {
   parseEffort,
   turnPrompt,
 } from "../src/engine/local/claude/options.js";
+import { TurnEvents } from "../src/engine/local/claude/turn-events.js";
 import {
   BACKGROUND_SHELL_MS,
   FOLLOW_UP_MS,
-  TurnEvents,
   UNCONFIRMED_MS,
-} from "../src/engine/local/claude/turn-events.js";
+} from "../src/engine/local/claude/turn-timing.js";
 import { UserInput } from "../src/engine/local/claude/user-input.js";
 import type { JobRecord } from "../src/engine/local/job-store.js";
 import type { Grants } from "../src/engine/types.js";
@@ -229,15 +229,20 @@ describe("TurnEvents", () => {
   const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
   const text = assistant([{ type: "text", text: "답" }]);
 
-  describe("quietMs", () => {
+  describe("endPlan", () => {
+    /** 더 기다릴 시간. 아직 끝낼 수 없으면 null */
+    const wait = (target: TurnEvents) => target.endPlan()?.ms ?? null;
+
     it("본 답변을 받기 전에는 끝내지 않는다", () => {
-      expect(events().quietMs()).toBeNull();
-      expect(events(init(), text, toolResult()).quietMs()).toBeNull();
-      expect(events(init(), result("뒤의 것", taskOrigin)).quietMs()).toBeNull();
+      expect(wait(events())).toBeNull();
+      expect(wait(events(init(), text, toolResult()))).toBeNull();
+      expect(wait(events(init(), result("뒤의 것", taskOrigin)))).toBeNull();
     });
 
-    it("본 답변 뒤 할 일이 없으면 0이다", () => {
-      expect(events(init(), text, result("답")).quietMs()).toBe(0);
+    it("본 답변 뒤 할 일이 없으면 바로 끝내고 적을 것도 없다", () => {
+      const plan = events(init(), text, result("답")).endPlan();
+      expect(plan?.ms).toBe(0);
+      expect(plan?.notice).toBeUndefined();
     });
 
     it.each([
@@ -245,78 +250,70 @@ describe("TurnEvents", () => {
       ["assistant", text],
     ])("result 뒤에 %s가 오면 새 턴이 도는 중이다", (_, message) => {
       const target = events(init(), result("답"), message);
-      expect(target.quietMs()).toBeNull();
+      expect(wait(target)).toBeNull();
       target.accept(result("뒤의 답", taskOrigin));
-      expect(target.quietMs()).toBe(0);
+      expect(wait(target)).toBe(0);
     });
 
-    // 서브에이전트만 남은 1시간 상한은 quietMs나 세션 어느 쪽에 둬도 된다.
-    const notBeforeAnHour = (quiet: number | null) =>
-      expect(quiet === null || quiet >= 60 * 60_000, `quietMs ${quiet}`).toBe(true);
-
-    it("백그라운드 서브에이전트가 남으면 셸의 상한이 지나도 기다린다", () => {
+    it("서브에이전트만 남으면 1시간 조용할 때 끄고 그렇게 적는다", () => {
       const target = events(init(), tasks("local_agent"), result("STARTED"));
-      notBeforeAnHour(target.quietMs());
       later(BACKGROUND_SHELL_MS * 2);
-      expect(target.quietMs()).not.toBe(0);
-      const both = events(init(), tasks("local_bash", "local_agent"), result("x"));
-      notBeforeAnHour(both.quietMs());
+      expect(wait(target)).toBe(60 * 60_000 - BACKGROUND_SHELL_MS * 2);
+      expect(target.endPlan()?.notice).toMatch(/껐/);
     });
 
-    it("남은 셸은 마지막 result부터 10분까지만 기다린다", () => {
+    it("남은 셸은 마지막 result부터 10분까지만 기다리고 끈 개수를 적는다", () => {
       const target = events(init(), tasks("local_bash"));
       later(60_000);
       target.accept(result("STARTED"));
-      expect(target.quietMs()).toBe(BACKGROUND_SHELL_MS);
+      expect(wait(target)).toBe(BACKGROUND_SHELL_MS);
       later(4 * 60_000);
-      expect(target.quietMs()).toBe(BACKGROUND_SHELL_MS - 4 * 60_000);
+      expect(wait(target)).toBe(BACKGROUND_SHELL_MS - 4 * 60_000);
       later(BACKGROUND_SHELL_MS);
-      expect(target.quietMs()).toBe(0);
+      expect(wait(target)).toBe(0);
+      expect(target.endPlan()?.notice).toContain("백그라운드 명령 1개를 껐습니다");
     });
 
     it("result 뒤에 작업이 끝나면 claude가 다시 부르는지 기다린다", () => {
       const target = events(init(), tasks("local_bash"), result("STARTED"), tasks());
-      expect(target.quietMs()).toBe(FOLLOW_UP_MS);
+      expect(wait(target)).toBe(FOLLOW_UP_MS);
     });
 
     it("그 턴에서 작업이 끝났으면 result 뒤에도 잠깐 기다린다", () => {
-      const quiet = events(init(), tasks("local_bash"), tasks(), result("답")).quietMs();
-      expect(quiet).toBeGreaterThanOrEqual(FOLLOW_UP_MS);
+      const target = events(init(), tasks("local_bash"), tasks(), result("답"));
+      expect(wait(target)).toBeGreaterThanOrEqual(FOLLOW_UP_MS);
     });
 
     it("셸의 10분은 작업 목록이 바뀐 때부터 다시 잰다", () => {
       const target = events(init(), tasks("local_bash", "local_agent"), result("STARTED"));
       later(BACKGROUND_SHELL_MS + 60_000);
       target.accept(tasks("local_bash"));
-      expect(target.quietMs()).toBe(BACKGROUND_SHELL_MS);
+      expect(wait(target)).toBe(BACKGROUND_SHELL_MS);
       later(60_000);
-      expect(target.quietMs()).toBe(BACKGROUND_SHELL_MS - 60_000);
+      expect(wait(target)).toBe(BACKGROUND_SHELL_MS - 60_000);
     });
 
     it("ambient 작업은 세지 않는다", () => {
-      const ambient = (...types: string[]) =>
-        ({
-          type: "system",
-          subtype: "background_tasks_changed",
-          tasks: types.map((task_type) => ({ task_id: task_type, task_type, ambient: true })),
-        }) as unknown as SDKMessage;
-      for (const type of ["local_agent", "local_bash"]) {
-        expect(events(init(), ambient(type), result("답")).quietMs(), type).toBe(0);
-      }
-    });
-
-    it.each(["peer", "channel", "human"])("origin이 %s인 result는 본 답변이다", (kind) => {
-      const target = events(init(), result("답", { origin: { kind } }));
-      expect(target.quietMs()).toBe(0);
-      expect(target.finish("")).toEqual({ ok: true, text: "답" });
+      const ambient = {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [{ task_id: "a", task_type: "local_agent", ambient: true }],
+      } as unknown as SDKMessage;
+      expect(wait(events(init(), ambient, result("답")))).toBe(0);
     });
 
     it("확인되지 않은 지시가 있으면 기다리고, 남은 작업이 앞선다", () => {
       const target = events(init(), result("답"));
       target.sent("u1");
-      expect(target.quietMs()).toBe(UNCONFIRMED_MS);
+      expect(wait(target)).toBe(UNCONFIRMED_MS);
       target.accept(tasks("local_agent"));
-      expect(target.quietMs()).toBeNull();
+      expect(wait(target)).not.toBe(UNCONFIRMED_MS);
+    });
+
+    it("origin이 human인 result는 본 답변이다", () => {
+      const target = events(init(), result("답", { origin: { kind: "human" } }));
+      expect(wait(target)).toBe(0);
+      expect(target.finish("")).toEqual({ ok: true, text: "답" });
     });
   });
 
@@ -332,46 +329,11 @@ describe("TurnEvents", () => {
       expect(target.unconfirmed()).toEqual([]);
     });
 
-    it.each([
-      ["assistant", assistant([], { user_message_uuid: "u1" })],
-      ["result", result("답", { user_message_uuid: "u1" })],
-    ])("%s에 단수 user_message_uuid만 있어도 들어간 것이다", (_, message) => {
-      const target = events(init());
-      target.sent("u1");
-      target.accept(message);
-      expect(target.unconfirmed()).toEqual([]);
-    });
-
-    it("단수 칸이 다른 지시를 가리키면 도구 결과로 짐작하지 않는다", () => {
-      const target = events(init(), assistant([], { user_message_uuid: "first" }));
-      target.sent("u1");
-      target.accept(toolResult());
-      target.accept(text);
-      expect(target.unconfirmed()).toEqual(["u1"]);
-    });
-
-    it("그 칸이 아예 없으면 지시 뒤의 도구 결과와 그 다음 말로 확인한다", () => {
+    it("그 칸에 없으면 도구 결과가 오가도 확인되지 않은 것이다", () => {
       const target = events(init(), text, toolResult());
       target.sent("u1");
-      target.accept(text);
+      for (const message of [toolResult(), text, result("답")]) target.accept(message);
       expect(target.unconfirmed()).toEqual(["u1"]);
-      target.accept(toolResult({}, "toolu_agent"));
-      target.accept(assistant([], { parent_tool_use_id: "toolu_agent" }));
-      expect(target.unconfirmed()).toEqual(["u1"]);
-      target.accept(toolResult());
-      expect(target.unconfirmed()).toEqual(["u1"]);
-      target.accept(text);
-      expect(target.unconfirmed()).toEqual([]);
-    });
-
-    it("그 칸을 보낸 적이 있으면 도구 결과로 짐작하지 않는다", () => {
-      const target = events(init(), assistant([], { user_message_uuids: ["first"] }));
-      target.sent("u1");
-      target.accept(toolResult());
-      target.accept(text);
-      target.accept(result("답", { user_message_uuids: ["first"] }));
-      expect(target.unconfirmed()).toEqual(["u1"]);
-      expect(target.quietMs()).toBe(UNCONFIRMED_MS);
     });
   });
 

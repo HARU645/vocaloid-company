@@ -49,12 +49,10 @@ export class RpcClient {
     this.lines.on("line", this.receive);
     this.lines.on("error", this.fail);
     this.lines.on("close", this.disconnect);
-    // readline은 EOF에서 자체 error 리스너를 뗀다. 남은 출력을 기다리는 동안에도 보호한다.
-    options.input.on("error", this.fail);
-    options.input.on("close", this.disconnect);
-    options.output.on("error", this.fail);
-    options.output.on("finish", this.disconnect);
-    options.output.on("close", this.disconnect);
+    for (const stream of [options.input, options.output]) {
+      stream.on("error", this.fail);
+      stream.on("close", this.disconnect);
+    }
   }
 
   /** 오류 응답이면 RpcError, 답이 오기 전에 연결이 끊기면 일반 Error로 실패한다. */
@@ -92,14 +90,12 @@ export class RpcClient {
     this.lines.off("error", this.fail);
     this.lines.off("close", this.disconnect);
     this.lines.close();
-    this.options.input.off("error", this.fail);
-    this.options.input.off("close", this.disconnect);
-    this.options.output.off("error", this.fail);
-    this.options.output.off("finish", this.disconnect);
-    this.options.output.off("close", this.disconnect);
-    // 파이프를 닫은 뒤에도 대기 중이던 쓰기의 EPIPE가 올 수 있다.
-    this.options.input.on("error", ignoreLateError);
-    this.options.output.on("error", ignoreLateError);
+    for (const stream of [this.options.input, this.options.output]) {
+      stream.off("error", this.fail);
+      stream.off("close", this.disconnect);
+      // 파이프를 닫은 뒤에도 EPIPE가 올 수 있다.
+      stream.on("error", ignoreLateError);
+    }
   }
 
   private send(message: object, reply = false): void {
@@ -125,14 +121,13 @@ export class RpcClient {
     const msg = rpcMessage.safeParse(value).data;
     if (!msg) return;
     const { id, method, params, error } = msg;
-    const hasId = typeof id === "string" || typeof id === "number";
     // 서버와 클라이언트가 같은 번호를 쓸 수 있어 method를 먼저 본다.
-    if (typeof method === "string") {
-      if (hasId && !this.disconnected) void this.answer(id, method, params);
-      else if (id === undefined) this.options.onNotification(method, params);
+    if (method !== undefined) {
+      if (id === undefined) this.options.onNotification(method, params);
+      else if (!this.disconnected) void this.answer(id, method, params);
       return;
     }
-    if (!hasId || "method" in msg) return;
+    if (id === undefined) return;
     const pending = this.pending.get(id);
     if (!pending) return;
     if (error) {

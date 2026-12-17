@@ -6,7 +6,7 @@ import type { CanUseTool, HookCallback, Options } from "@anthropic-ai/claude-age
 import { sensitiveReason } from "../../../approval/sensitive-folders.js";
 import { isInside } from "../../../paths.js";
 import type { Grants, Refusal } from "../../types.js";
-import { absolute, checkedTarget, globFolders, physicalParent } from "./file-paths.js";
+import { absolute, checkedTarget, globFolder, physicalParent } from "./file-paths.js";
 
 export interface PermissionScope {
   /** 실제 경로 */
@@ -89,15 +89,14 @@ async function judgeFile(call: ToolCall, scope: PermissionScope): Promise<Verdic
   if (typeof path !== "string") return deny({ kind, target: call.tool }, "경로가 올바르지 않아");
   const cwd = call.cwd ?? scope.cwd;
   const base = absolute(path, scope, cwd);
-  const folders: string[] = [];
+  let folder: string | null = null;
   if (call.tool === "Glob") {
     const pattern = call.input.pattern;
     if (typeof pattern !== "string" || !pattern)
       return deny({ kind, target: base }, "검색 패턴이 올바르지 않아");
-    folders.push(...globFolders(pattern));
+    folder = globFolder(pattern);
   }
-  // UNC가 섞인 갈래도 파일 시스템을 읽기 전에 전부 검사한다.
-  const searches = folders.map((folder) => ({ folder, path: absolute(folder, scope, base) }));
+  const search = folder ? absolute(folder, scope, base) : null;
   const physical = await physicalParent(path, scope, cwd);
   if (physical) {
     const checked = checkTarget(kind, physical, scope, base);
@@ -105,17 +104,15 @@ async function judgeFile(call: ToolCall, scope: PermissionScope): Promise<Verdic
   }
   const target = await checkedTarget(base, scope);
   const verdict = checkTarget(kind, target, scope, base);
-  if (!verdict.allow) return verdict;
-  for (const search of searches) {
-    const candidates = new Set([search.path]);
-    const physical = await physicalParent(search.folder, scope, target);
-    if (physical) candidates.add(physical);
-    if (!isAbsolute(search.folder) && target !== base)
-      candidates.add(absolute(search.folder, scope, target));
-    for (const candidate of candidates) {
-      const checked = checkTarget("read", await checkedTarget(candidate, scope), scope, candidate);
-      if (!checked.allow) return checked;
-    }
+  if (!verdict.allow || !folder || !search) return verdict;
+
+  const candidates = new Set([search]);
+  const actual = await physicalParent(folder, scope, target);
+  if (actual) candidates.add(actual);
+  if (!isAbsolute(folder) && target !== base) candidates.add(absolute(folder, scope, target));
+  for (const candidate of candidates) {
+    const checked = checkTarget("read", await checkedTarget(candidate, scope), scope, candidate);
+    if (!checked.allow) return checked;
   }
   return verdict;
 }

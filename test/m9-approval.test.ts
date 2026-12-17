@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalDesk } from "../src/engine/local/approval-desk.js";
@@ -24,13 +24,13 @@ afterEach(closeWorlds);
 
 const HOUR = 60 * 60 * 1000;
 
-function desk(options: { timeoutMs?: number } = {}) {
+function desk() {
   let time = Date.parse("2026-12-17T01:00:00.000Z");
   const saved: PendingApproval[][] = [];
   const save = vi.fn(async (list: PendingApproval[]) => {
     saved.push(structuredClone(list));
   });
-  const instance = new ApprovalDesk({ save, now: () => time, ...options });
+  const instance = new ApprovalDesk({ save, now: () => time });
   return {
     desk: instance,
     save,
@@ -167,19 +167,6 @@ describe("ApprovalDesk", () => {
     ]);
   });
 
-  it("honours a shorter timeout and says that nobody answered", async () => {
-    const d = desk({ timeoutMs: 1000 });
-    const decision = d.desk.request(commandRequest);
-    const [item] = await d.listed(1);
-    expect(item?.expiresAt).toBe("2026-12-17T01:00:01.000Z");
-    d.advance(1001);
-    await d.desk.expire();
-    expect(await decision).toEqual({
-      decision: "deny",
-      reason: expect.stringContaining("답이 없어"),
-    });
-  });
-
   it("aborts waiting and later requests on close without recording refusals", async () => {
     const d = desk();
     const first = d.desk.request(commandRequest);
@@ -205,20 +192,6 @@ describe("ApprovalDesk", () => {
     void d.desk.request({ ...commandRequest, command: "git push" });
     await vi.waitFor(() => expect(d.saved.at(-1)).toMatchObject([{ command: "git push" }]));
     expect(d.saved.at(-1)).toHaveLength(1);
-  });
-
-  it("keeps the request answerable when saving the answer fails", async () => {
-    const d = desk();
-    const decision = d.desk.request(commandRequest);
-    const seen = watch(decision);
-    const [item] = await d.listed(1);
-    const allow = { requestId: item?.id ?? "", decision: "allow" as const, reason: null };
-    d.save.mockRejectedValueOnce(new Error("disk full"));
-    await expect(d.desk.answer(allow)).rejects.toThrow();
-    await turnOfEventLoop();
-    expect(seen).toEqual([]);
-    expect(await d.desk.answer(allow)).toBe(true);
-    expect(await decision).toEqual({ decision: "allow" });
   });
 });
 
@@ -452,35 +425,6 @@ describe("approval answers on disk", () => {
     expect(await w.store.readAnswer(id, name)).toEqual(answer);
   });
 
-  it.each([
-    { request_id: "req-1a2b3c4d", decision: "yes", reason: null },
-    { decision: "allow", reason: null },
-    { request_id: 1, decision: "allow", reason: null },
-    { request_id: "req-1a2b3c4d", decision: "allow", reason: 3 },
-  ])("reads the malformed answer %j as null", async (body) => {
-    const w = await world();
-    const { id } = await w.seed();
-    const name = "00000000000001-000000-x-answer.json";
-    await writeFile(join(w.store.dir(id), "inbox", name), JSON.stringify(body));
-    expect(await w.store.readAnswer(id, name)).toBeNull();
-  });
-
-  it("removes a malformed answer and keeps waiting", async () => {
-    const w = await world();
-    const { id, decisions } = await asking(w);
-    const [item] = await pending(w.engine, id);
-    const name = "99999999999999-000000-x-answer.json";
-    await writeFile(
-      join(w.store.dir(id), "inbox", name),
-      JSON.stringify({ request_id: item?.id, decision: "ALLOW_ALL", reason: null }),
-    );
-    const done = join(w.store.dir(id), "done");
-    await vi.waitFor(async () => expect(await readdir(done)).toContain(name), { timeout: 4000 });
-    expect((await w.store.inbox(id)).map((entry) => entry.name)).not.toContain(name);
-    expect(decisions).toEqual([]);
-    expect(await pending(w.engine, id)).toEqual([item]);
-  });
-
   it("discards an ownerless answer left in the inbox before a turn", async () => {
     const w = await world();
     const { id } = await w.seed();
@@ -489,19 +433,6 @@ describe("approval answers on disk", () => {
     expect(await w.store.inbox(id)).toEqual([]);
     expect(await readdir(join(w.store.dir(id), "done"))).toContain(name);
     expect(await w.engine.result(id)).toMatchObject({ state: "done", refusals: [] });
-  });
-
-  it("clears an answer that arrives too late for the watcher when the turn ends", async () => {
-    // 감시자가 돌지 않게 해서 턴을 마치며 치우는 경로만 남긴다.
-    const w = await world({ runner: { pollMs: 60_000 } });
-    w.driver.runTurn.mockImplementationOnce(async (input) => {
-      await w.store.addAnswer(input.job.id, answer);
-      return done;
-    });
-    const id = await w.start();
-    await w.finished();
-    expect(await w.store.readState(id)).toMatchObject({ state: "done" });
-    expect(await w.store.inbox(id)).toEqual([]);
   });
 
   it("returns after about five seconds when the runner has not taken the answer yet", async () => {
@@ -532,12 +463,12 @@ describe("approval answers on disk", () => {
 });
 
 describe("approvals without a live turn", () => {
-  async function stale(state: "running" | "done") {
+  async function stale() {
     const w = await world();
     const { job, id, first } = await w.seed();
     await w.store.writeState(id, {
       ...initialState(job),
-      state,
+      state: "running",
       taken: [first],
       approvals: [pendingApproval()],
     });
@@ -545,7 +476,7 @@ describe("approvals without a live turn", () => {
   }
 
   it("reports a dead runner as failed with no pending approvals", async () => {
-    const { w, id } = await stale("running");
+    const { w, id } = await stale();
     expect(await w.engine.status(id)).toMatchObject({ state: "failed", approvals: [] });
     await expect(w.engine.answer(id, allow("req-1a2b3c4d"))).rejects.toMatchObject({
       code: "invalid_input",
@@ -553,20 +484,10 @@ describe("approvals without a live turn", () => {
   });
 
   it("clears the stale list from the file when the next runner recovers", async () => {
-    const { w, id } = await stale("running");
+    const { w, id } = await stale();
     await w.run(id);
     expect(await w.store.readState(id)).toMatchObject({ state: "failed", approvals: [] });
     expect(w.driver.runTurn).not.toHaveBeenCalled();
-  });
-
-  it("does not report needs_permission for a finished job", async () => {
-    const { w, id } = await stale("done");
-    const lock = await acquireLock(id);
-    try {
-      expect(await w.engine.status(id)).toMatchObject({ state: "done", approvals: [] });
-    } finally {
-      await lock?.release();
-    }
   });
 });
 

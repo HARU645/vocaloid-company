@@ -17,13 +17,12 @@ export class TurnEvents {
   private readonly followUps: string[] = [];
   private readonly timing = new TurnTiming();
   private assistantError = "";
-  private readonly pending = new Map<string, "sent" | "tool_result" | "inferred">();
-  private hasUuids = false;
+  private readonly pending = new Set<string>();
 
   constructor(readonly now: () => string = () => new Date().toISOString()) {}
 
   sent(uuid: string): void {
-    this.pending.set(uuid, "sent");
+    this.pending.add(uuid);
   }
 
   accept(message: SDKMessage): void {
@@ -31,13 +30,7 @@ export class TurnEvents {
     this.timing.accept(message, Date.parse(now));
     this.progress = { ...this.progress, lastActivityAt: now };
     if (message.type === "assistant" || message.type === "result") {
-      const uuids =
-        message.user_message_uuids ??
-        (message.user_message_uuid ? [message.user_message_uuid] : undefined);
-      if (uuids) {
-        this.hasUuids = true;
-        for (const uuid of uuids) this.pending.delete(uuid);
-      }
+      for (const uuid of message.user_message_uuids ?? []) this.pending.delete(uuid);
     }
     switch (message.type) {
       case "system":
@@ -48,9 +41,6 @@ export class TurnEvents {
       case "assistant":
         if (message.parent_tool_use_id === null) {
           this.assistantError = message.error ?? "";
-          for (const [uuid, state] of this.pending) {
-            if (state === "tool_result") this.pending.set(uuid, "inferred");
-          }
         }
         for (const block of message.message.content) {
           if (block.type === "tool_use") {
@@ -61,32 +51,19 @@ export class TurnEvents {
         break;
       case "user": {
         const result = message.tool_use_result;
+        if (!result || typeof result !== "object") break;
         if (
-          result &&
-          typeof result === "object" &&
           "filePath" in result &&
           typeof result.filePath === "string" &&
           "structuredPatch" in result
         )
           this.edited.add(result.filePath);
         if (
-          result &&
-          typeof result === "object" &&
           "notebook_path" in result &&
           typeof result.notebook_path === "string" &&
           !("error" in result && result.error)
         )
           this.edited.add(result.notebook_path);
-        const content = message.message?.content;
-        if (
-          message.parent_tool_use_id === null &&
-          (result !== undefined ||
-            (Array.isArray(content) && content.some((b) => b.type === "tool_result")))
-        ) {
-          for (const [uuid, state] of this.pending) {
-            if (state === "sent") this.pending.set(uuid, "tool_result");
-          }
-        }
         break;
       }
       case "result": {
@@ -103,25 +80,16 @@ export class TurnEvents {
     }
   }
 
+  endPlan() {
+    return this.timing.plan(Date.parse(this.now()), this.main !== null, this.pending.size > 0);
+  }
+
   quietMs(): number | null {
-    if (!this.main) return null;
-    return this.timing.quietMs(Date.parse(this.now()), this.unconfirmed().length > 0);
-  }
-
-  waitMs(): number | null {
-    if (!this.main || this.timing.running) return null;
-    return this.quietMs() ?? this.timing.idleMs(Date.parse(this.now()));
-  }
-
-  get expired(): string | null {
-    return this.main ? this.timing.expired(Date.parse(this.now())) : null;
+    return this.endPlan()?.ms ?? null;
   }
 
   unconfirmed(): string[] {
-    // 뒤늦게 UUID가 오면 도구 결과로 추정했던 확인도 취소한다.
-    return [...this.pending]
-      .filter(([, state]) => this.hasUuids || state !== "inferred")
-      .map(([uuid]) => uuid);
+    return [...this.pending];
   }
 
   finish(failure: string, stopped = true): ClaudeResult {
@@ -136,8 +104,8 @@ export class TurnEvents {
         text: parts.join("\n\n"),
         error: `새 턴의 답변을 받기 전에 Claude가 종료되었습니다. ${failure || "작업 상태를 확인하고 이어서 지시하세요."}`,
       };
-    const notice = stopped ? this.expired : null;
-    if (notice) parts.push(notice);
+    const plan = this.endPlan();
+    if (stopped && plan?.ms === 0 && plan.notice) parts.push(plan.notice);
     return { ok: true, text: parts.join("\n\n") };
   }
 }

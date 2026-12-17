@@ -46,28 +46,24 @@ export class TurnTiming {
     }
   }
 
-  // 에이전트는 셸보다 오래 걸릴 수 있다. 메시지가 계속 오면 시한을 두지 않는다.
-  idleMs(now: number): number | null {
-    if (!this.tasks.size || [...this.tasks.values()].some((type) => type !== "local_agent"))
-      return null;
-    return Math.max(0, this.lastMessage + AGENT_IDLE_MS - now);
-  }
-
-  quietMs(now: number, pending: boolean): number | null {
-    if (this.running) return null;
-    if (this.tasks.size) {
-      if ([...this.tasks.values()].includes("local_agent"))
-        return this.idleMs(now) === 0 ? 0 : null;
-      return Math.max(0, this.lastChange + BACKGROUND_SHELL_MS - now);
+  /** null이면 다음 메시지까지 기다린다. notice가 있으면 시한에 남은 작업을 끈다. */
+  plan(now: number, hasAnswer: boolean, pending: boolean): { ms: number; notice?: string } | null {
+    if (!hasAnswer || this.running) return null;
+    const count = this.tasks.size;
+    if (!count) {
+      if (pending) return { ms: UNCONFIRMED_MS };
+      return { ms: this.followUp ? FOLLOW_UP_MS : 0 };
     }
-    if (pending) return UNCONFIRMED_MS;
-    return this.followUp ? FOLLOW_UP_MS : 0;
-  }
-
-  expired(now: number): string | null {
-    if (!this.tasks.size || this.quietMs(now, false) !== 0) return null;
-    return this.idleMs(now) === 0
-      ? `[1시간 동안 응답이 없는 백그라운드 서브에이전트 ${this.tasks.size}개를 껐습니다]`
-      : `[끝나지 않은 백그라운드 명령 ${this.tasks.size}개를 껐습니다]`;
+    const agents = [...this.tasks.values()].filter((type) => type === "local_agent").length;
+    if (agents === count)
+      return {
+        ms: Math.max(0, this.lastMessage + AGENT_IDLE_MS - now),
+        notice: `[1시간 동안 응답이 없는 백그라운드 서브에이전트 ${count}개를 껐습니다]`,
+      };
+    if (agents) return null;
+    return {
+      ms: Math.max(0, this.lastChange + BACKGROUND_SHELL_MS - now),
+      notice: `[끝나지 않은 백그라운드 명령 ${count}개를 껐습니다]`,
+    };
   }
 }

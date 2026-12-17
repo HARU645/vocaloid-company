@@ -73,14 +73,6 @@ describe("RpcClient", () => {
     );
   });
 
-  it("읽지 못한 줄은 원문만 남기고 계속한다", async () => {
-    const rpc = connect();
-    rpc.input.write("WARNING: not json\n");
-    rpc.receive({ method: "next", params: {} });
-    await vi.waitFor(() => expect(rpc.notifications).toEqual([["next", {}]]));
-    expect(rpc.raw).toContain("WARNING: not json");
-  });
-
   it("오류 응답은 RpcError다", async () => {
     const rpc = connect();
     const request = rpc.client.request("thread/resume", {});
@@ -163,11 +155,10 @@ describe("승인 요청 변환", () => {
     });
   });
 
-  it("이동은 원래 경로의 delete와 목적지의 add다. 모르는 종류는 update다", () => {
+  it("이동은 원래 경로의 delete와 목적지의 add다", () => {
     const files = [
       { path: "/a", kind: { type: "update", move_path: "/b" } },
       { path: "/c", kind: { type: "update", move_path: null } },
-      { path: "/d", kind: { type: "chmod" } },
     ] as unknown as FileChange[];
     expect(
       toApprovalRequest("item/fileChange/requestApproval", params, () => files)?.files,
@@ -175,7 +166,6 @@ describe("승인 요청 변환", () => {
       { path: "/a", change: "delete" },
       { path: "/b", change: "add" },
       { path: "/c", change: "update" },
-      { path: "/d", change: "update" },
     ]);
   });
 

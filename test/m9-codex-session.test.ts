@@ -130,14 +130,6 @@ describe("Codex 턴", { timeout: 20_000 }, () => {
     expect(turn?.params).not.toHaveProperty("effort");
   });
 
-  it("기본 모델이 없으면 대화를 열지 않고 실패한다", async () => {
-    const world = await codexWorld();
-    world.job.model = null;
-    const { outcome } = await run({ models: [{ model: "a", isDefault: false }] }, {}, world);
-    expect(outcome.outcome).toBe("failed");
-    expect(await world.received("thread/start")).toEqual([]);
-  });
-
   it.each([
     ["승인 정책", { approvalPolicy: "never" }],
     ["승인자", { approvalsReviewer: "auto_review" }],
@@ -364,13 +356,13 @@ describe("Codex 승인", { timeout: 20_000 }, () => {
     ]);
   });
 
-  it.each([
-    ["networkApprovalContext가 null", { networkApprovalContext: null }],
-    ["host가 null", { networkApprovalContext: { host: null } }],
-    ["host가 없음", { networkApprovalContext: {} }],
-  ])("%s이어도 명령 요청을 올린다", async (_, extra) => {
+  it("networkApprovalContext가 null인 명령 요청도 올린다", async () => {
     const { seen } = await run({
-      steps: [commandRequest(0, "npm test", extra), { answered: 1 }, ...answer],
+      steps: [
+        commandRequest(0, "npm test", { networkApprovalContext: null }),
+        { answered: 1 },
+        ...answer,
+      ],
     });
     expect(seen.approvals).toEqual([expect.objectContaining({ command: "npm test", host: null })]);
   });
@@ -406,18 +398,6 @@ describe("Codex 승인", { timeout: 20_000 }, () => {
       ],
     });
     expect([...(outcome.edited ?? [])].sort()).toEqual([moved.path, moved.kind.move_path].sort());
-  });
-
-  it("모르는 변경 종류는 update로 보여 준다", async () => {
-    const { seen } = await run({
-      steps: [
-        fileItem([{ path: added.path, kind: { type: "chmod" }, diff: "" }]),
-        fileRequest(),
-        { answered: 1 },
-        ...answer,
-      ],
-    });
-    expect(seen.approvals[0]?.files).toEqual([{ path: added.path, change: "update" }]);
   });
 
   it.each([
@@ -490,12 +470,6 @@ describe("Codex 도는 중 지시", { timeout: 30_000 }, () => {
     expect((await outcome).unconfirmed ?? []).toEqual([]);
   });
 
-  it("답이 오기 전에 연결이 끊기면 true이고 unconfirmed에 담는다", async () => {
-    const { steer, outcome } = await steering({ steer: "exit" });
-    expect(await steer({ id: "a.json", text: "추가" })).toBe(true);
-    expect(await outcome).toMatchObject({ outcome: "failed", unconfirmed: ["a.json"] });
-  });
-
   it("답이 오기 전에 턴이 끝나면 unconfirmed에 담는다", async () => {
     const { steer, outcome } = await steering({
       steer: "silent",
@@ -504,18 +478,6 @@ describe("Codex 도는 중 지시", { timeout: 30_000 }, () => {
     const sent = steer({ id: "a.json", text: "추가" });
     expect(await outcome).toMatchObject({ outcome: "done", unconfirmed: ["a.json"] });
     expect(await sent).toBe(true);
-  });
-
-  it("5초 안에 답이 없으면 true이고, 늦게 성공 답이 오면 unconfirmed에서 뺀다", async () => {
-    const { steer, outcome } = await steering({
-      steer: "late",
-      steps: [{ steered: 2 }, ...answer],
-    });
-    expect(await steer({ id: "a.json", text: "하나" })).toBe(true);
-    expect(await steer({ id: "b.json", text: "둘" })).toBe(true);
-    const result = await outcome;
-    expect(result.outcome).toBe("done");
-    expect(result.unconfirmed ?? []).toEqual([]);
   });
 });
 

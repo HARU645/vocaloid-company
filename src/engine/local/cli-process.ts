@@ -1,6 +1,8 @@
 // 일꾼 CLI의 환경 변수와 프로세스. 어디에서 실행기가 떠도 같게 돌고, 끝나면 자식까지 남지 않게 한다.
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 export type CliProcess = ChildProcessWithoutNullStreams;
 
@@ -55,40 +57,20 @@ export async function killTree(child: CliProcess): Promise<boolean> {
   const { pid } = child;
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   if (!pid || ended()) return true;
-  return new Promise<boolean>((resolve) => {
-    function finish() {
-      clearTimeout(timer);
-      child.off("exit", finish);
-      resolve(ended());
-    }
-    const deadline = Date.now() + 5000;
-    const timer = setTimeout(finish, 5000);
-    child.once("exit", finish);
+  const signal = AbortSignal.timeout(5000);
+  try {
     if (process.platform === "win32") {
       const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-      const attempt = (retry: boolean) => {
-        const remaining = deadline - Date.now();
-        if (ended() || remaining <= 0) return;
-        try {
-          execFile(
-            taskkill,
-            ["/PID", String(pid), "/T", "/F"],
-            { windowsHide: true, timeout: retry ? Math.ceil(remaining / 2) : remaining },
-            (error) => {
-              if (error && retry) attempt(false);
-            },
-          );
-        } catch {
-          if (retry) attempt(false);
-        }
-      };
-      attempt(true);
+      await promisify(execFile)(taskkill, ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        signal,
+      });
     } else {
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        // 신호를 보내는 사이 끝났을 수 있어 exit까지 기다린다.
-      }
+      process.kill(-pid, "SIGKILL");
     }
-  });
+    if (!ended()) await once(child, "exit", { signal });
+  } catch {
+    // 종료 요청과 동시에 스스로 끝났을 수도 있다.
+  }
+  return ended();
 }

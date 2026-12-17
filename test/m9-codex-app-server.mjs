@@ -16,7 +16,6 @@ const notify = (method, params) => send({ method, params: { threadId: thread, ..
 let answered = 0;
 let steers = 0;
 let waiting = [];
-let heldSteer = null;
 const until = (test) =>
   new Promise((resolve) => {
     waiting.push({ test, resolve });
@@ -91,17 +90,6 @@ function onSteer(id) {
       send({ id, error: { code: -32600, message: "no active turn to steer" } });
       break;
     case "silent":
-      break;
-    case "exit":
-      process.exit(1);
-      break;
-    case "late":
-      // 첫 지시의 답은 두 번째 지시를 받았을 때에야 보낸다.
-      if (heldSteer === null) heldSteer = ok;
-      else {
-        send(heldSteer);
-        send(ok);
-      }
       break;
     default:
       send(ok);

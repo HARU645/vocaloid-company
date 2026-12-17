@@ -11,7 +11,7 @@ import {
   type LaunchCli,
   workerEnv,
 } from "../cli-process.js";
-import type { TurnInput, TurnOutcome } from "../driver.js";
+import type { LiveInstruction, TurnInput, TurnOutcome } from "../driver.js";
 import { buildOptions, parseEffort, turnPrompt } from "./options.js";
 import { permissionHandlers } from "./permissions.js";
 import { TurnEvents } from "./turn-events.js";
@@ -39,112 +39,48 @@ export async function runSession(input: TurnInput, options: SessionOptions): Pro
   let query: Query | undefined;
   let child: CliProcess | undefined;
   let timer: NodeJS.Timeout | undefined;
-  let killing: Promise<boolean> | undefined;
-  let stopWaiting!: () => void;
-  const forced = new Promise<void>((resolve) => {
-    stopWaiting = resolve;
-  });
-  let steering = true;
-  let stopped = true;
-  let finished = false;
-  let grace = false;
+  let phase: "running" | "closing" | "killing" = "running";
   let exitTimer: NodeJS.Timeout | undefined;
-  let failure = "";
   let stderr = "";
+  let failure = "";
+  let end!: () => void;
+  const deadline = new Promise<void>((resolve) => {
+    end = resolve;
+  });
 
   function onStderr(chunk: string) {
     stderr = (stderr + chunk).slice(-4000);
   }
 
-  function stopSteering() {
-    if (!steering) return;
-    steering = false;
-    input.onSteerable(null);
-  }
-
-  function kill() {
-    clearTimeout(timer);
-    killing ??= child ? killTree(child) : Promise.resolve(true);
-    return killing;
-  }
-
-  // SDK 반복자가 종료를 통지하지 않아도 killTree의 시한 안에 돌려준다.
-  function force() {
-    if (finished || killing) return;
-    stopSteering();
-    void kill().then(stopWaiting);
-  }
-
   function onExit() {
     // 자식이 파이프를 물고 있어도 이미 도착한 result를 읽을 시간만 준다.
-    exitTimer = setTimeout(stopWaiting, 1000);
-  }
-
-  async function cancel() {
-    clearTimeout(timer);
-    stopSteering();
-    prompt.discard();
-    timer = setTimeout(force, 3000);
-    try {
-      const receipt = await query?.interrupt();
-      if (receipt?.still_queued?.length) force();
-    } catch {
-      force();
-    }
-  }
-
-  function closeInput() {
-    stopSteering();
-    if (events.expired) {
-      force();
-      prompt.close();
-      return;
-    }
-    prompt.close();
-    grace = true;
-    timer = setTimeout(force, 5000);
-  }
-
-  function schedule() {
-    if (signal.aborted || killing || finished) return;
-    const ms = events.waitMs();
-    if (grace && ms === 0 && !events.expired) return;
-    clearTimeout(timer);
-    grace = false;
-    // 입력이 닫힌 직후 시작된 턴도 result까지 기다린다.
-    if (ms !== null) timer = setTimeout(closeInput, ms);
+    exitTimer = setTimeout(end, 1000);
   }
 
   async function run() {
     const effort = parseEffort(job.thinking);
-    if (!effort.ok) {
-      failure = effort.reason;
-      return;
-    }
-    if (signal.aborted) return;
+    if (!effort.ok) throw new Error(effort.reason);
     const start = options.query ?? (await import("@anthropic-ai/claude-agent-sdk")).query;
     const conversation = {
       id: input.conversationId ?? randomUUID(),
       resume: input.conversationId !== null,
     };
     const configDir = await realTarget(home);
-    const permissions = permissionHandlers(
-      { cwd: job.cwd, configDir, conversationId: conversation.id, grants },
-      (r) => refusals.push(r),
-    );
-    const env = workerEnv({
-      CLAUDE_CONFIG_DIR: home,
-      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-      DISABLE_AUTOUPDATER: "1",
-    });
     const sdk = buildOptions({
       job,
       grants,
       conversation,
       exe,
-      env,
-      permissions,
       effort: effort.effort,
+      env: workerEnv({
+        CLAUDE_CONFIG_DIR: home,
+        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+        DISABLE_AUTOUPDATER: "1",
+      }),
+      permissions: permissionHandlers(
+        { cwd: job.cwd, configDir, conversationId: conversation.id, grants },
+        (refusal) => refusals.push(refusal),
+      ),
       spawn: ({ command, args, cwd, env }) => {
         child = launch({ exe: command, args, cwd: cwd ?? job.cwd, env });
         child.stderr.setEncoding("utf8").on("data", onStderr);
@@ -158,20 +94,24 @@ export async function runSession(input: TurnInput, options: SessionOptions): Pro
     query = start({ prompt, options: sdk });
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();
-    else
-      input.onSteerable(async (instruction) => {
-        if (!steering || signal.aborted) return false;
-        const uuid = prompt.push(instruction.text);
-        if (!uuid) return false;
-        ids.set(uuid, instruction.id);
-        events.sent(uuid);
-        schedule();
-        return true;
-      });
-    const iterator = query[Symbol.asyncIterator]();
-    while (!finished) {
-      const { done, value: message } = await iterator.next();
-      if (finished || done) break;
+    else input.onSteerable(steer);
+    // SDK가 끝을 알리지 않아도 중단과 종료의 시한을 지킨다.
+    await Promise.race([read(query), deadline]);
+  }
+
+  async function steer(instruction: LiveInstruction) {
+    if (phase !== "running" || signal.aborted) return false;
+    const uuid = prompt.push(instruction.text);
+    if (!uuid) return false;
+    ids.set(uuid, instruction.id);
+    events.sent(uuid);
+    schedule();
+    return true;
+  }
+
+  async function read(stream: Query) {
+    for await (const message of stream) {
+      if (phase === "killing") return;
       input.onRaw(JSON.stringify(message));
       events.accept(message);
       if (message.type === "system" && message.subtype === "init")
@@ -181,33 +121,67 @@ export async function runSession(input: TurnInput, options: SessionOptions): Pro
     }
   }
 
+  function stopSteering() {
+    if (phase !== "running") return;
+    phase = "closing";
+    input.onSteerable(null);
+  }
+
+  function schedule() {
+    if (signal.aborted || phase === "killing") return;
+    const plan = events.endPlan();
+    // 입력을 닫은 뒤 새 턴이 시작되면 5초 시한을 풀고 그 답변까지 기다린다.
+    if (!plan) {
+      clearTimeout(timer);
+      timer = undefined;
+      return;
+    }
+    if (phase === "closing" && timer && plan.ms === 0 && !plan.notice) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (plan.notice) return end();
+      stopSteering();
+      prompt.close();
+      timer = setTimeout(end, 5000);
+    }, plan.ms);
+  }
+
+  function cancel() {
+    stopSteering();
+    prompt.discard();
+    clearTimeout(timer);
+    timer = setTimeout(end, 3000);
+    void query?.interrupt().then(end, end);
+  }
+
   try {
-    await Promise.race([run(), forced]);
+    if (!signal.aborted) await run();
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
-  } finally {
-    finished = true;
-    signal.removeEventListener("abort", cancel);
-    child?.off("exit", onExit);
-    clearTimeout(exitTimer);
-    stopSteering();
-    const cleanup = kill();
-    prompt.close();
-    stopped = await cleanup;
-    if (!stopped && child) {
-      // 트리가 남더라도 파이프와 프로세스 핸들이 실행기를 붙들지 않게 한다.
-      child.unref();
-      child.stdin.destroy();
-      child.stdout.destroy();
-      child.stderr.destroy();
-    }
-    child?.stderr.off("data", onStderr);
   }
-  const result = events.finish([failure, stderr].filter(Boolean).join("\n"), stopped);
+
+  stopSteering();
+  phase = "killing";
+  signal.removeEventListener("abort", cancel);
+  child?.off("exit", onExit);
+  clearTimeout(timer);
+  clearTimeout(exitTimer);
+  // 중단할 때는 부모가 살아 있는 동안 자식까지 찾아야 한다.
+  const cleanup = child ? killTree(child) : true;
+  prompt.close();
+  const confirmed = await cleanup;
+  child?.stderr.off("data", onStderr);
+  if (!confirmed && child) {
+    child.unref();
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+  const result = events.finish([failure, stderr].filter(Boolean).join("\n"), confirmed);
   const outcome = signal.aborted ? "cancelled" : result.ok ? "done" : "failed";
   let text = signal.aborted ? null : (result.text ?? null);
   let error = !signal.aborted && !result.ok ? result.error : null;
-  if (!stopped) {
+  if (!confirmed) {
     const warning = killTreeWarning(child?.pid);
     if (outcome === "done") {
       text = [text, warning].filter(Boolean).join("\n\n");

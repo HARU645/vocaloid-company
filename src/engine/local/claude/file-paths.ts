@@ -97,32 +97,18 @@ export async function physicalParent(
   return checkedTarget(current, scope);
 }
 
-// 중첩된 중괄호를 안쪽부터 풀되 조합 수가 폭증하는 패턴은 거절한다.
-export function globFolders(pattern: string): string[] {
-  const branches = [pattern];
-  const folders = new Set<string>();
-  for (let i = 0; i < branches.length; i++) {
-    const branch = branches[i];
-    if (!branch) throw new Error("빈 검색 패턴");
-    const group = /\{([^{}]*,[^{}]*)\}/.exec(branch);
-    if (group) {
-      for (const choice of (group[1] ?? "").split(",")) {
-        if (branches.length >= 1024) throw new Error("검색 패턴의 갈래가 너무 많습니다");
-        branches.push(
-          branch.slice(0, group.index) + choice + branch.slice(group.index + group[0].length),
-        );
-      }
-      continue;
-    }
-    const wildcard = branch.search(/[*?[]/);
-    const prefix = wildcard < 0 ? branch : branch.slice(0, wildcard);
-    if (wildcard >= 0 && /[\\/]\.\.(?:$|[\\/])/.test(branch.slice(wildcard)))
-      throw new Error("검색 범위를 확인할 수 없습니다");
-    const folder =
-      wildcard < 0 || prefix.endsWith(sep) || prefix.endsWith("/") ? prefix : dirname(prefix);
-    if (network(branch) && !network(folder))
-      throw new Error("네트워크 검색 범위를 확인할 수 없습니다");
-    if (folder && folder !== ".") folders.add(folder);
-  }
-  return [...folders];
+// 중괄호도 와일드카드처럼 보고 고정된 앞부분까지만 검사한다.
+export function globFolder(pattern: string): string | null {
+  const braces = pattern.slice(pattern.indexOf("{"), pattern.lastIndexOf("}") + 1);
+  if (/\.\.|~|[a-z]:[\\/]|[{,][\\/]/i.test(braces))
+    throw new Error("중괄호 안의 검색 범위를 확인할 수 없습니다");
+  const wildcard = pattern.search(/[*?[{]/);
+  if (wildcard < 0) return pattern;
+  if (/[\\/]\.\.(?:$|[\\/])/.test(pattern.slice(wildcard)))
+    throw new Error("검색 범위를 확인할 수 없습니다");
+  const prefix = pattern.slice(0, wildcard);
+  const folder = prefix.endsWith(sep) || prefix.endsWith("/") ? prefix : dirname(prefix);
+  if (network(pattern) && !network(folder))
+    throw new Error("네트워크 검색 범위를 확인할 수 없습니다");
+  return folder === "." ? null : folder;
 }

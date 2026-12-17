@@ -19,7 +19,7 @@ export interface InboxWatcherOptions {
 
 export class InboxWatcher {
   private names: string[];
-  private receiver: { steer: SteerTurn } | null = null;
+  private steer: SteerTurn | null = null;
   private stopped = false;
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
@@ -49,7 +49,7 @@ export class InboxWatcher {
   }
 
   setSteer(steer: SteerTurn | null): void {
-    this.receiver = steer ? { steer } : null;
+    this.steer = steer;
   }
 
   async stop(): Promise<void> {
@@ -86,31 +86,27 @@ export class InboxWatcher {
 
     for (const { name, kind } of entries) {
       if (kind !== "prompt" || this.names.includes(name)) continue;
-      if (!this.receiver || this.stopped || (await store.readGrants(jobId, name))) return;
+      if (!this.steer || (await store.readGrants(jobId, name))) return;
       const text = await store.readPrompt(jobId, name);
       if (!(await this.deliver(name, text))) return;
     }
   }
 
   private async deliver(id: string, text: string): Promise<boolean> {
-    const receiver = this.receiver;
-    if (!receiver || this.stopped) return false;
+    const { store, jobId, saveTaken, saveDelivered } = this.options;
     const next = [...this.names, id];
-    await this.options.saveTaken(next);
+    await saveTaken(next);
     try {
-      // taken을 쓰는 동안에도 중단이나 턴 종료가 올 수 있다.
-      const entries = await this.options.store.inbox(this.options.jobId);
-      if (this.checkCancel(entries) || this.receiver !== receiver) return false;
-      if (!(await receiver.steer({ id, text }))) {
-        // 응답을 기다리는 동안 새로 열린 수신 함수는 유지한다.
-        if (this.receiver === receiver) this.receiver = null;
+      if (this.checkCancel(await store.inbox(jobId))) return false;
+      if (!(await this.steer?.({ id, text }))) {
+        this.steer = null;
         return false;
       }
       this.names = next;
-      await this.options.saveDelivered?.(this.delivered);
+      await saveDelivered?.(this.delivered);
       return true;
     } finally {
-      if (this.names !== next) await this.options.saveTaken([...this.names]);
+      if (this.names !== next) await saveTaken(this.names);
     }
   }
 }

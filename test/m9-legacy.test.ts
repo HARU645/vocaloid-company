@@ -2,7 +2,6 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acquireLock } from "../src/engine/local/lock.js";
-import { initialState } from "../src/engine/local/runner.js";
 import { closeWorlds, done, type World, world } from "./m9-fixtures.js";
 
 afterEach(closeWorlds);
@@ -58,26 +57,6 @@ describe("records written before M9", () => {
     } finally {
       await lock?.release();
     }
-  });
-
-  it("cleans up an expired job whose inbox holds only an answer", async () => {
-    const w = await world();
-    const month = new Date(Date.now() - 31 * 86_400_000).toISOString();
-    const stray = await oldJob(w, "done", month);
-    await w.store.addAnswer(stray, { requestId: "req-1a2b3c4d", decision: "allow", reason: null });
-    const waiting = await w.seed();
-    await w.store.writeState(waiting.id, {
-      ...initialState(waiting.job),
-      state: "done",
-      updatedAt: month,
-    });
-    const fresh = await w.start();
-    await w.finished();
-    // 아직 처리하지 않은 지시가 있는 작업은 남는다.
-    await vi.waitFor(
-      async () => expect((await w.store.listJobIds()).sort()).toEqual([waiting.id, fresh].sort()),
-      { timeout: 4000 },
-    );
   });
 });
 

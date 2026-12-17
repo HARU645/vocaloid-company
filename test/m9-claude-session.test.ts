@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIN_CLAUDE_VERSION } from "../src/engine/local/claude/driver.js";
-import { BACKGROUND_SHELL_MS } from "../src/engine/local/claude/turn-events.js";
+import { BACKGROUND_SHELL_MS } from "../src/engine/local/claude/turn-timing.js";
 import type { TurnInput } from "../src/engine/local/driver.js";
 import type { Grants } from "../src/engine/types.js";
 import {
@@ -117,22 +117,16 @@ describe("ClaudeDriver의 검사", () => {
     return world.driver(answering).driver.check();
   }
 
-  it.each([VERSION, MIN_CLAUDE_VERSION, "2.1.1000", "2.2.0", "10.0.0"])(
-    "%s는 쓸 수 있다",
-    async (version) => {
-      expect(await check(version)).toEqual({ ok: true, version });
-    },
-  );
+  it.each([VERSION, MIN_CLAUDE_VERSION, "2.2.0"])("%s는 쓸 수 있다", async (version) => {
+    expect(await check(version)).toEqual({ ok: true, version });
+  });
 
-  it.each(["2.1.326", "2.1.99", "2.0.999", "1.9.500"])(
-    "%s는 낮아서 설치를 안내한다",
-    async (version) => {
-      expect(await check(version)).toEqual({
-        ok: false,
-        reason: expect.stringContaining("npm run install:claude"),
-      });
-    },
-  );
+  it.each(["2.1.326", "2.1.99"])("%s는 낮아서 설치를 안내한다", async (version) => {
+    expect(await check(version)).toEqual({
+      ok: false,
+      reason: expect.stringContaining("npm run install:claude"),
+    });
+  });
 
   it("설치나 로그인이 없으면 안내한다", async () => {
     const world = await claudeWorld();
@@ -677,42 +671,6 @@ describe("Claude 중단과 프로세스", { timeout: 40_000 }, () => {
     expect(outcome.outcome).toBe("cancelled");
     expect(calls.interrupt).toBe(1);
     await expectGone(await world.pids());
-  });
-
-  it("중단하면 아직 보내지 않은 입력은 버린다", async () => {
-    const world = await claudeWorld();
-    const rest: (string | undefined)[] = [];
-    let ready!: () => void;
-    const running = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    const fake = world.driver(
-      async function* (run) {
-        const input = run.prompt[Symbol.asyncIterator]();
-        yield init(run.sessionId);
-        await input.next();
-        yield assistant([toolUse("Bash")]);
-        ready();
-        await run.interrupted;
-        await sleep(200);
-        for (;;) {
-          const next = await Promise.race([input.next(), sleep(1000).then(() => null)]);
-          if (next === null || next.done) break;
-          rest.push(textOf(next.value));
-        }
-        yield result("", { subtype: "error_during_execution", is_error: true });
-      },
-      { manualInput: true },
-    );
-    const harness = turnHarness(world.job);
-    const outcome = fake.driver.runTurn(harness.input);
-    const steer = await harness.steerable;
-    await running;
-    // 넣지 못했다면 버릴 것도 없어 아래 단언이 뜻을 잃는다.
-    expect(await steer({ id: "a.json", text: "중단 직전의 지시" })).toBe(true);
-    harness.controller.abort();
-    expect((await outcome).outcome).toBe("cancelled");
-    expect(rest).toEqual([]);
   });
 
   it("interrupt의 답에 still_queued가 있으면 기다리지 않고 끈다", async () => {

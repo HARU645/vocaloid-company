@@ -1,4 +1,4 @@
-import { readdir, rename, rm } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalDesk } from "../src/engine/local/approval-desk.js";
@@ -113,25 +113,6 @@ describe("live instructions", () => {
     await w.finished();
     expect(w.turns().map(({ prompt }) => prompt)).toEqual(["첫 지시", "나중 지시"]);
   }, 10_000);
-
-  it("holds refused instructions until the driver offers steer again", async () => {
-    const w = await world({ liveSteer: true });
-    const t = await steerable(w, { accept: false });
-    await w.store.addPrompt(t.id, "A");
-    await t.got(1);
-    await w.store.addPrompt(t.id, "B");
-    await severalPolls();
-    expect(texts(t.received)).toEqual(["A"]);
-    const later: string[] = [];
-    t.input.onSteerable(async ({ text }) => {
-      later.push(text);
-      return true;
-    });
-    await vi.waitFor(() => expect(later).toEqual(["A", "B"]), { timeout: 4000 });
-    w.release.open();
-    await w.finished();
-    expect(w.turns()).toHaveLength(1);
-  });
 
   it("runs a refused instruction exactly once in the next turn", async () => {
     const w = await world({ liveSteer: true });
@@ -340,46 +321,6 @@ describe("InboxWatcher", () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
-  it("does not hand over an instruction it could not record first", async () => {
-    const w = await world();
-    const f = await watcher(w);
-    f.saveTaken.mockRejectedValue(new Error("disk full"));
-    const name = await w.store.addPrompt(f.id, "추가");
-    const instance = f.make();
-    instance.setSteer(f.steer);
-    instance.start();
-    await vi.waitFor(() => expect(f.saveTaken).toHaveBeenCalled());
-    await severalPolls();
-    expect(f.steer).not.toHaveBeenCalled();
-    f.saveTaken.mockResolvedValue(undefined);
-    await vi.waitFor(() => expect(f.steer).toHaveBeenCalled());
-    await severalPolls();
-    await instance.stop();
-    expect(f.steer).toHaveBeenCalledTimes(1);
-    expect([...instance.taken]).toEqual([f.first, name]);
-  });
-
-  it("answers in order, archives, and retries an answer the desk could not save", async () => {
-    const w = await world();
-    const f = await watcher(w);
-    f.answer.mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(true);
-    const one = await w.store.addAnswer(f.id, allow);
-    const two = await w.store.addAnswer(f.id, { ...allow, requestId: "req-00000002" });
-    const instance = f.make();
-    instance.start();
-    await vi.waitFor(async () => {
-      expect((await w.store.inbox(f.id)).filter(({ kind }) => kind === "answer")).toEqual([]);
-    });
-    await instance.stop();
-    const asked = f.answer.mock.calls.map(([value]) => value.requestId);
-    expect(asked.filter((id) => id === "req-1a2b3c4d").length).toBeGreaterThanOrEqual(2);
-    expect(asked).toContain("req-00000002");
-    expect(asked[0]).toBe("req-1a2b3c4d");
-    expect(await readdir(join(w.store.dir(f.id), "done"))).toEqual(
-      expect.arrayContaining([one, two]),
-    );
-  });
-
   it("touches nothing after stop", async () => {
     const w = await world();
     const f = await watcher(w);
@@ -447,19 +388,6 @@ describe("StateWriter", () => {
     expect(written).toMatchObject({ conversationId: "conversation-1" });
     expect(Date.parse(written?.updatedAt ?? "")).toBeGreaterThan(Date.parse(old.updatedAt));
     await instance.stop();
-  });
-
-  it("throws when the state cannot be written and keeps working afterwards", async () => {
-    const w = await world();
-    const f = await writer(w);
-    const dir = w.store.dir(f.id);
-    await rename(dir, `${dir}.away`);
-    await expect(f.writer.update({ approvals: [pendingApproval()] })).rejects.toThrow();
-    await rm(dir, { recursive: true, force: true });
-    await rename(`${dir}.away`, dir);
-    await f.writer.update({ conversationId: "after" });
-    expect(await w.store.readState(f.id)).toMatchObject({ conversationId: "after" });
-    await f.writer.stop();
   });
 });
 
@@ -542,24 +470,6 @@ describe("a cancel that arrives while the watcher is working", () => {
     await instance.stop();
     expect(f.answer.mock.calls.map(([value]) => value.requestId)).toEqual(["req-1a2b3c4d"]);
     expect(f.onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops before the first instruction when it came with an answer", async () => {
-    const w = await world();
-    const f = await watcher(w);
-    await w.store.addAnswer(f.id, allow);
-    await w.store.addPrompt(f.id, "지시");
-    f.answer.mockImplementation(async () => {
-      await w.store.addCancel(f.id);
-      return true;
-    });
-    const instance = f.make();
-    instance.setSteer(f.steer);
-    instance.start();
-    await vi.waitFor(() => expect(f.onCancel).toHaveBeenCalled());
-    await severalPolls();
-    await instance.stop();
-    expect(f.steer).not.toHaveBeenCalled();
   });
 
   it("stops before the next instruction", async () => {

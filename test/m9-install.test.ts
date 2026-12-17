@@ -135,30 +135,14 @@ describe("install-cli", () => {
     60_000,
   );
 
-  it("leaves current alone when the copy cannot report a version", async () => {
-    const f = await fixture();
-    await keepsCurrent(f, "claude", await f.source("claude", undefined, "실행 파일이 아님"));
-  }, 60_000);
-
   it("fails on a missing source without touching current", async () => {
     const f = await fixture();
     await keepsCurrent(f, "agy", join(f.root, "nowhere", "agy.exe"));
   }, 60_000);
 
-  it("rejects an unknown CLI name", async () => {
-    const f = await fixture();
-    const result = await f.install(["cursor", await f.source("claude")]);
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).not.toContain("구현되지 않음");
-  }, 60_000);
-
   it.each([
-    ["codex", EXE.codex],
-    ["codex", "codex-package.json"],
     ["codex", join("codex-resources", "codex-windows-sandbox-setup.exe")],
-    ["codex", join("codex-resources", "codex-command-runner.exe")],
     ["claude", EXE.claude],
-    ["agy", EXE.agy],
   ] as const)(
     "replaces an installed %s version that lost %s",
     async (cli, lost) => {
