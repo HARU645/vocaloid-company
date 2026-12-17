@@ -22,6 +22,8 @@ ${APPROVAL_RULES}
 
 still_running이 남으면 wait에는 남은 ID만, gather에는 처음 받은 job_ids 전체를 넣어 다시 부른다. refusals나 답변에 막힌 일이 나오면 필요한 범위만 approve로 열어 잇는다. 하루가 진행 상황을 물으면 status로 확인해 짧게 알린다. 일이 남은 채 대화를 마치면 다음 대화에서 쓸 작업 ID를 남긴다.
 
+유튜브 영상 분석은 provider gemini-api(역할 video-analyst)에 공개 영상 주소를 prompt에 넣어 맡긴다. 이 일꾼은 파일과 웹을 쓰지 않으므로 cwd에는 아는 아무 폴더나 넣고, 후속 질문은 같은 job_id에 steer로 보낸다.
+
 usage로 일꾼이 쓴 토큰 수를 공급자와 모델별로 확인한다.
 
 커밋은 지휘자가 한다. changes로 변경을 확인하고 commit으로 필요한 파일만 커밋한다. 일반 push와 main 병합은 묻지 않는다. 검사를 통과한 뒤에만 병합한다. 올리면 바로 배포되는 경우에는 먼저 묻는다.`;
