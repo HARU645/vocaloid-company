@@ -52,8 +52,16 @@
 | 공급자 | 줄 | 값 |
 | --- | --- | --- |
 | gemini(agy) | `{"event":"result","result":{"usage":{...}}}` | 턴 하나의 `input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens`. `total = input + output`이다. 캐시 읽기는 input에 들어 있지 않다 |
-| codex | `{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{...},"last":{...}}}}` | `last`가 모델 호출 한 번의 증가분이다(앞 `total` + `last` = 다음 `total` 확인). `inputTokens`는 `cachedInputTokens`를 포함한다 |
-| claude | `{"type":"result",...,"usage":{...},"modelUsage":{...},"model_usage_since_last_result":...}` | 결과 한 번의 값. `modelUsage`가 세션 누계인지 턴 값인지는 engineer가 실제 기록으로 확인하고 증가분만 센다. 모델별 값(보조로 부른 haiku 포함)을 모두 더한다 |
+| codex | `{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{...},"last":{...}}}}` | `last`가 모델 호출 한 번의 증가분이다(앞 `total` + `last` = 다음 `total` 확인). `inputTokens`는 `cachedInputTokens`를 포함한다. `cacheWriteInputTokens`는 cacheWrite, `outputTokens`는 output(`reasoningOutputTokens` 포함으로 본다) |
+| claude | `{"type":"result",...,"modelUsage":{...},"model_usage_since_last_result":{"<모델>":{...}}}` | `modelUsage`는 세션 누계다(결과가 여러 번인 기록 15건에서 확인). 증가분은 `model_usage_since_last_result`이고, 모델별 `inputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`, `outputTokens`를 모두 더한다. `inputTokens`는 캐시 읽기를 포함하지 않는다. 최상위 `usage`는 주 모델 하나의 값이라 쓰지 않는다 |
+
+시험용 기록은 `test/fixtures/m10-usage/{agy,codex,claude}.jsonl`에 있다. 실제 기록에서 사용량 줄을 골라 긴 문자열만 "(생략)"으로 바꿨다. 각 파일 끝에 JSON이 아닌 줄이 하나 있다.
+
+| 파일 | 사용량이 든 줄 | 합계(input / cacheRead / cacheWrite / output) |
+| --- | --- | --- |
+| agy.jsonl | result 2줄 | engineer와 tester가 파일에서 직접 계산한다 |
+| codex.jsonl | tokenUsage 2줄 | `last`만 더한다. `inputTokens - cachedInputTokens`가 input이다 |
+| claude.jsonl | result 4줄 | `model_usage_since_last_result`만 더한다 |
 
 ### 동작
 
