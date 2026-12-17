@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CliVersions } from "../src/engine/local/cli-versions.js";
@@ -150,6 +150,44 @@ describe("install-cli", () => {
     const result = await f.install(["cursor", await f.source("claude")]);
     expect(result.code).not.toBe(0);
     expect(result.stderr).not.toContain("구현되지 않음");
+  }, 60_000);
+
+  it.each([
+    ["codex", EXE.codex],
+    ["codex", "codex-package.json"],
+    ["codex", join("codex-resources", "codex-windows-sandbox-setup.exe")],
+    ["codex", join("codex-resources", "codex-command-runner.exe")],
+    ["claude", EXE.claude],
+    ["agy", EXE.agy],
+  ] as const)(
+    "replaces an installed %s version that lost %s",
+    async (cli, lost) => {
+      const f = await fixture();
+      const source = await f.source(cli);
+      expect(await f.install([cli, source])).toMatchObject({ code: 0 });
+      const versions = f.versions(cli);
+      const file = join(versions.dir, VERSION, lost);
+      const original = await readFile(file);
+      await rm(file);
+      const result = await f.install([cli, source]);
+      expect(result, result.stderr).toMatchObject({ code: 0 });
+      expect((await readFile(file)).equals(original)).toBe(true);
+      expect(await versions.current()).toMatchObject({ version: VERSION });
+      expect((await readdir(versions.dir)).sort()).toEqual([VERSION, "current.json"].sort());
+    },
+    60_000,
+  );
+
+  it("keeps blocked and previous when the same version is installed again", async () => {
+    const f = await fixture();
+    const source = await f.source("claude");
+    expect(await f.install(["claude", source])).toMatchObject({ code: 0 });
+    const versions = f.versions("claude");
+    const current = { version: VERSION, previous: "1.0.0", blocked: "격리가 풀린 것을 봤습니다" };
+    await versions.setCurrent(current);
+    const result = await f.install(["claude", source]);
+    expect(result, result.stderr).toMatchObject({ code: 0 });
+    expect(await versions.current()).toEqual(current);
   }, 60_000);
 
   it.each(["agy", "codex", "claude"])("npm run install:%s calls the shared script", async (cli) => {

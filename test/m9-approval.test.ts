@@ -256,6 +256,8 @@ describe("approval through the runner", () => {
     });
     expect(decisions).toEqual([]);
     expect(await w.engine.answer(id, allow(item?.id ?? ""))).toEqual({
+      applied: true,
+      decision: "allow",
       state: "running",
       approvals: [],
     });
@@ -297,7 +299,12 @@ describe("approval through the runner", () => {
     const target = list.find(({ command }) => command === "git push");
     const rest = list.find(({ command }) => command !== "git push");
     const outcome = await w.engine.answer(id, allow(target?.id ?? ""));
-    expect(outcome).toEqual({ state: "needs_permission", approvals: [rest] });
+    expect(outcome).toEqual({
+      applied: true,
+      decision: "allow",
+      state: "needs_permission",
+      approvals: [rest],
+    });
     await severalPolls();
     expect(await w.engine.status(id)).toMatchObject({
       state: "needs_permission",
@@ -510,7 +517,10 @@ describe("approval answers on disk", () => {
     const lock = await acquireLock(id);
     expect(lock).not.toBeNull();
     try {
+      // 처리되지 않았으므로 성공으로 보이면 안 된다.
       expect(await w.engine.answer(id, { ...answer, requestId: item.id })).toEqual({
+        applied: false,
+        decision: null,
         state: "needs_permission",
         approvals: [item],
       });
@@ -558,4 +568,118 @@ describe("approvals without a live turn", () => {
       await lock?.release();
     }
   });
+});
+
+/** state.json에 남은 끝난 요청의 기록. 칸 이름은 정해지지 않아 모양으로 찾는다 */
+async function answeredRecords(w: World, id: string) {
+  const state = (await w.store.readState(id)) as unknown as Record<string, unknown>;
+  return Object.values(state)
+    .flatMap((value) => (Array.isArray(value) ? value : []))
+    .filter((item) => typeof item === "object" && item !== null && "by" in item);
+}
+
+describe("what became of an answer", () => {
+  it("records who answered each request in state.json", async () => {
+    const w = await world();
+    const { id } = await asking(w);
+    const [item] = await pending(w.engine, id);
+    await w.engine.answer(id, {
+      requestId: item?.id ?? "",
+      decision: "deny",
+      reason: null,
+    });
+    expect(await answeredRecords(w, id)).toEqual([
+      { id: item?.id, decision: "deny", by: expect.stringMatching(/-answer\.json$/) },
+    ]);
+  });
+
+  it("records a timeout with no answer file", async () => {
+    const w = await world({ runner: { approvalTimeoutMs: 100 } });
+    const { id, decisions } = await asking(w);
+    await vi.waitFor(() => expect(decisions).toHaveLength(1), { timeout: 4000 });
+    await vi.waitFor(async () =>
+      expect(await answeredRecords(w, id)).toEqual([
+        { id: expect.stringMatching(/^req-/), decision: "deny", by: null },
+      ]),
+    );
+  });
+
+  it("is still applied when the turn finishes right after the answer", async () => {
+    const w = await world();
+    w.driver.runTurn.mockImplementationOnce(async (input) => {
+      await input.requestApproval(commandRequest);
+      return done;
+    });
+    const id = await w.start();
+    const [item] = await pending(w.engine, id);
+    expect(await w.engine.answer(id, allow(item?.id ?? ""))).toMatchObject({
+      applied: true,
+      decision: "allow",
+      approvals: [],
+    });
+  });
+
+  it("lets only one of two servers with opposite answers succeed", async () => {
+    // 두 답이 감시자의 한 번에 함께 보이게 간격을 늘린다. 따로 보여도 기대값은 같다.
+    const w = await world({ runner: { pollMs: 250 } });
+    const { id, decisions } = await asking(w);
+    const [item] = await pending(w.engine, id);
+    const requestId = item?.id ?? "";
+    const results = await Promise.allSettled([
+      w.server(vi.fn()).answer(id, allow(requestId)),
+      w.server(vi.fn()).answer(id, { requestId, decision: "deny", reason: "안 됨" }),
+    ]);
+    await vi.waitFor(() => expect(decisions).toHaveLength(1));
+    const used = decisions[0]?.decision;
+    const outcomes = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const winners = outcomes.filter(({ applied }) => applied);
+    expect(winners).toHaveLength(1);
+    expect(winners[0]?.decision).toBe(used);
+    const asked = results.map((r, i) => ({ r, decision: i === 0 ? "allow" : "deny" }));
+    const won = asked.find(({ r }) => r.status === "fulfilled" && r.value.applied);
+    expect(won?.decision).toBe(used);
+    for (const { r } of asked) {
+      if (r === won?.r) continue;
+      if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "invalid_input" });
+      else expect(r.value).toMatchObject({ applied: false, decision: used });
+    }
+  });
+
+  it("is not applied when a cancel came in first", async () => {
+    const w = await world({ runner: { pollMs: 300 } });
+    const { id, decisions } = await asking(w);
+    const [item] = await pending(w.engine, id);
+    await w.store.addCancel(id);
+    const outcome = await w.engine
+      .answer(id, allow(item?.id ?? ""))
+      .catch((error: { code?: string }) => error);
+    await w.finished();
+    expect(decisions).toEqual([{ decision: "aborted" }]);
+    if ("code" in outcome) expect(outcome.code).toBe("invalid_input");
+    else expect(outcome).toMatchObject({ applied: false, decision: null, state: "cancelled" });
+  });
+
+  it("is not applied when the turn ended without taking it", async () => {
+    const w = await world();
+    const { job, id, first } = await w.seed();
+    const item = pendingApproval();
+    const running = { ...initialState(job), state: "running" as const, taken: [first] };
+    await w.store.writeState(id, { ...running, approvals: [item] });
+    const lock = await acquireLock(id);
+    try {
+      const answered = w.engine.answer(id, allow(item.id));
+      await vi.waitFor(async () =>
+        expect((await w.store.inbox(id)).map(({ kind }) => kind)).toContain("answer"),
+      );
+      await w.store.writeState(id, { ...running, state: "done", approvals: [] });
+      expect(await answered).toEqual({
+        applied: false,
+        decision: null,
+        state: "done",
+        approvals: [],
+      });
+    } finally {
+      await lock?.release();
+    }
+  }, 15_000);
 });

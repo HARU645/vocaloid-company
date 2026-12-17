@@ -66,7 +66,7 @@ export class AgyDriver implements WorkerDriver {
 
   /** 읽기는 막지 않는다. 쓰기로 열면 린이 샌드박스 밖에서 도는 파일을 고칠 수 있는 곳만 거절한다. */
   checkGrants(grants: Grants): Promise<string | null> {
-    return unsafeWriteReason(this.companyHome, grants);
+    return unsafeWriteReason(this.companyHome, grants, { protectsSubfolders: true });
   }
 
   async runTurn(input: TurnInput): Promise<TurnOutcome> {

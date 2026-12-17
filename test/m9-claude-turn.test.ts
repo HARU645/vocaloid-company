@@ -113,7 +113,11 @@ describe("buildOptions", () => {
     expect(sorted(options.tools)).toEqual(sorted(openTools));
     expect(sorted(options.disallowedTools)).toEqual(["Bash", "Monitor", "PowerShell", "WebSearch"]);
     expect(options.allowedTools ?? []).toEqual([]);
-    expect(options.settings).toEqual({ autoMemoryEnabled: false, disableAllHooks: true });
+    expect(options.settings).toEqual({
+      autoMemoryEnabled: false,
+      disableAllHooks: true,
+      disableSkillShellExecution: true,
+    });
     expect(options.additionalDirectories).toEqual(["/extra/write"]);
   });
 
@@ -246,11 +250,17 @@ describe("TurnEvents", () => {
       expect(target.quietMs()).toBe(0);
     });
 
-    it("백그라운드 서브에이전트가 남으면 기다린다", () => {
+    // 서브에이전트만 남은 1시간 상한은 quietMs나 세션 어느 쪽에 둬도 된다.
+    const notBeforeAnHour = (quiet: number | null) =>
+      expect(quiet === null || quiet >= 60 * 60_000, `quietMs ${quiet}`).toBe(true);
+
+    it("백그라운드 서브에이전트가 남으면 셸의 상한이 지나도 기다린다", () => {
       const target = events(init(), tasks("local_agent"), result("STARTED"));
+      notBeforeAnHour(target.quietMs());
       later(BACKGROUND_SHELL_MS * 2);
-      expect(target.quietMs()).toBeNull();
-      expect(events(init(), tasks("local_bash", "local_agent"), result("x")).quietMs()).toBeNull();
+      expect(target.quietMs()).not.toBe(0);
+      const both = events(init(), tasks("local_bash", "local_agent"), result("x"));
+      notBeforeAnHour(both.quietMs());
     });
 
     it("남은 셸은 마지막 result부터 10분까지만 기다린다", () => {
@@ -269,8 +279,36 @@ describe("TurnEvents", () => {
       expect(target.quietMs()).toBe(FOLLOW_UP_MS);
     });
 
-    it("result 전에 끝난 작업은 기다리지 않는다", () => {
-      expect(events(init(), tasks("local_bash"), tasks(), result("답")).quietMs()).toBe(0);
+    it("그 턴에서 작업이 끝났으면 result 뒤에도 잠깐 기다린다", () => {
+      const quiet = events(init(), tasks("local_bash"), tasks(), result("답")).quietMs();
+      expect(quiet).toBeGreaterThanOrEqual(FOLLOW_UP_MS);
+    });
+
+    it("셸의 10분은 작업 목록이 바뀐 때부터 다시 잰다", () => {
+      const target = events(init(), tasks("local_bash", "local_agent"), result("STARTED"));
+      later(BACKGROUND_SHELL_MS + 60_000);
+      target.accept(tasks("local_bash"));
+      expect(target.quietMs()).toBe(BACKGROUND_SHELL_MS);
+      later(60_000);
+      expect(target.quietMs()).toBe(BACKGROUND_SHELL_MS - 60_000);
+    });
+
+    it("ambient 작업은 세지 않는다", () => {
+      const ambient = (...types: string[]) =>
+        ({
+          type: "system",
+          subtype: "background_tasks_changed",
+          tasks: types.map((task_type) => ({ task_id: task_type, task_type, ambient: true })),
+        }) as unknown as SDKMessage;
+      for (const type of ["local_agent", "local_bash"]) {
+        expect(events(init(), ambient(type), result("답")).quietMs(), type).toBe(0);
+      }
+    });
+
+    it.each(["peer", "channel", "human"])("origin이 %s인 result는 본 답변이다", (kind) => {
+      const target = events(init(), result("답", { origin: { kind } }));
+      expect(target.quietMs()).toBe(0);
+      expect(target.finish("")).toEqual({ ok: true, text: "답" });
     });
 
     it("확인되지 않은 지시가 있으면 기다리고, 남은 작업이 앞선다", () => {
@@ -292,6 +330,24 @@ describe("TurnEvents", () => {
       expect(target.unconfirmed()).toEqual(["u1"]);
       target.accept(message);
       expect(target.unconfirmed()).toEqual([]);
+    });
+
+    it.each([
+      ["assistant", assistant([], { user_message_uuid: "u1" })],
+      ["result", result("답", { user_message_uuid: "u1" })],
+    ])("%s에 단수 user_message_uuid만 있어도 들어간 것이다", (_, message) => {
+      const target = events(init());
+      target.sent("u1");
+      target.accept(message);
+      expect(target.unconfirmed()).toEqual([]);
+    });
+
+    it("단수 칸이 다른 지시를 가리키면 도구 결과로 짐작하지 않는다", () => {
+      const target = events(init(), assistant([], { user_message_uuid: "first" }));
+      target.sent("u1");
+      target.accept(toolResult());
+      target.accept(text);
+      expect(target.unconfirmed()).toEqual(["u1"]);
     });
 
     it("그 칸이 아예 없으면 지시 뒤의 도구 결과와 그 다음 말로 확인한다", () => {
@@ -335,7 +391,7 @@ describe("TurnEvents", () => {
       expect(answer.indexOf("둘째 알림")).toBeGreaterThan(answer.indexOf("첫 알림"));
     });
 
-    it("origin 없는 result 중 마지막이 본 답변이다", () => {
+    it("task-notification이 아닌 result 중 마지막이 본 답변이다", () => {
       const done = events(init(), result("중간"), result("최종")).finish("");
       expect(done).toEqual({ ok: true, text: "최종" });
     });
@@ -402,6 +458,26 @@ describe("TurnEvents", () => {
       expect(events(init(), result("")).finish("")).toMatchObject({ ok: false });
       expect(events(init(), result("뒤", taskOrigin)).finish("")).toMatchObject({ ok: false });
     });
+  });
+
+  it("NotebookEdit으로 고친 파일도 edited에 넣고, 실패한 것은 뺀다", () => {
+    const notebook = (notebook_path: string, extra: object = {}) =>
+      toolResult({
+        notebook_path,
+        new_source: "1",
+        cell_type: "code",
+        language: "python",
+        edit_mode: "replace",
+        original_file: "{}",
+        updated_file: "{}",
+        ...extra,
+      });
+    const target = events(
+      init(),
+      notebook("/p/a.ipynb"),
+      notebook("/p/failed.ipynb", { error: "Cell not found" }),
+    );
+    expect([...target.edited]).toEqual(["/p/a.ipynb"]);
   });
 
   it("대화 ID, 진행 상황, 파일 도구로 고친 파일을 모은다", () => {

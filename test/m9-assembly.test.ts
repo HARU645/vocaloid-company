@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { engineFromEnv } from "../src/engine/from-env.js";
 import { createDrivers } from "../src/engine/local/drivers.js";
@@ -138,4 +138,45 @@ describe("engineFromEnv", () => {
       await engine.close();
     },
   );
+});
+
+describe("folders opened for writing around the server's own code", () => {
+  const repo = process.cwd();
+  const inside = [join(repo, "src", "engine"), join(repo, "src"), join(repo, "node_modules")];
+  const around = [repo, dirname(repo)];
+
+  async function check(provider: string, path: string, access: "read" | "write" = "write") {
+    const { home } = await folders();
+    const driver = createDrivers(home).find((d) => d.provider === provider);
+    if (!driver) throw new Error(provider);
+    return driver.checkGrants({ folders: [{ path: await realpath(path), access }], domains: [] });
+  }
+
+  it.each(["codex", "claude"])(
+    "%s cannot write a folder that holds the code or sits inside it",
+    async (provider) => {
+      for (const path of [...inside, ...around]) {
+        expect(await check(provider, path), path).toEqual(expect.stringMatching(/\S/));
+      }
+    },
+  );
+
+  it("gemini may write around the code, which it can protect, but not inside it", async () => {
+    for (const path of around) expect(await check("gemini", path), path).toBeNull();
+    for (const path of inside) expect(await check("gemini", path), path).not.toBeNull();
+  });
+
+  it.each(["codex", "claude", "gemini"])(
+    "%s may still read the code and write an unrelated folder",
+    async (provider) => {
+      expect(await check(provider, repo, "read")).toBeNull();
+      expect(await check(provider, await temporaryDir())).toBeNull();
+    },
+  );
+
+  it.each(["codex", "claude"])("%s may still work in this repository itself", async (provider) => {
+    const { home } = await folders();
+    const driver = createDrivers(home).find((d) => d.provider === provider);
+    expect(await driver?.checkWorkspace(await realpath(repo))).toBeNull();
+  });
 });

@@ -2,6 +2,7 @@
 import * as z from "zod";
 import { EngineError, type EngineErrorCode } from "../../engine/types.js";
 import { gatherFindings } from "../gather.js";
+import { WAIT_AFTER_ANSWER } from "../instructions.js";
 import { run } from "../tool-result.js";
 import { clampWaitSeconds, waitForJobs } from "../wait.js";
 import type { RegisterTools } from "./context.js";
@@ -51,7 +52,7 @@ export const registerWaitTools: RegisterTools = (server, context) => {
     "wait",
     {
       title: "끝날 때까지 기다리기",
-      description: `하나라도 끝나거나 승인을 요청하면 바로 돌아온다. finished에서 답변과 오류를 읽는다. needs_attention의 approvals는 approve로 답한다. 아직 실행 중인 ID로 다시 부른다. 최대 ${waitMaxSeconds}초가 지나면 timed_out이 true다. unknown은 모르는 ID이고 unavailable은 지금 읽지 못한 일이다.`,
+      description: `하나라도 끝나거나 승인을 요청하면 바로 돌아온다. finished에서 답변과 오류를 읽는다. needs_attention의 approvals는 approve로 답한다. ${WAIT_AFTER_ANSWER} still_running에 남은 ID도 함께 넣는다. 최대 ${waitMaxSeconds}초가 지나면 timed_out이 true다. unknown은 모르는 ID이고 unavailable은 지금 읽지 못한 일이다.`,
       inputSchema: z.object({
         job_ids: z.array(z.string().min(1)).min(1).max(20).describe("기다릴 작업 ID 목록"),
         timeout_seconds: z

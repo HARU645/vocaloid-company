@@ -13,7 +13,11 @@ import {
 } from "./m9-codex-fixtures.js";
 
 const thread = { threadId: "thr-1", turnId: "turn-1" };
-const commandRequest = (id: number, command = "npm install", extra: object = {}) => ({
+const commandRequest = (
+  id: number,
+  command: string | null = "npm install",
+  extra: object = {},
+) => ({
   request: "item/commandExecution/requestApproval",
   id,
   params: {
@@ -295,12 +299,7 @@ describe("Codex 승인", { timeout: 20_000 }, () => {
           id: 0,
           params: { ...thread, itemId: "exec-f", reason: null, grantRoot: null },
         },
-        {
-          request: "item/fileChange/requestApproval",
-          id: 1,
-          params: { ...thread, itemId: "exec-unknown", reason: null, grantRoot: null },
-        },
-        { answered: 2 },
+        { answered: 1 },
         ...answer,
       ],
     });
@@ -316,8 +315,109 @@ describe("Codex 승인", { timeout: 20_000 }, () => {
         host: null,
         reason: null,
       },
-      { kind: "file_change", command: null, cwd: null, files: [], host: null, reason: null },
     ]);
+  });
+
+  const fileItem = (changes: object[], itemId = "exec-f") => ({
+    notify: "item/started",
+    params: {
+      turnId: "turn-1",
+      item: { type: "fileChange", id: itemId, changes, status: "inProgress" },
+    },
+  });
+  const fileRequest = (extra: object = {}, itemId = "exec-f") => ({
+    request: "item/fileChange/requestApproval",
+    id: 0,
+    params: { ...thread, itemId, reason: null, grantRoot: null, ...extra },
+  });
+  const added = { path: "D:\\out\\new.txt", kind: { type: "add" }, diff: "ok\n" };
+
+  it.each([
+    ["명령도 호스트도 없는 요청", [commandRequest(0, null)]],
+    ["호스트가 null인 빈 요청", [commandRequest(0, null, { networkApprovalContext: null })]],
+    ["파일을 모르는 요청", [fileRequest({}, "exec-unknown")]],
+    ["grantRoot가 있는 요청", [fileItem([added]), fileRequest({ grantRoot: "C:\\" })]],
+  ])("%s은 올리지 않고 거절한 뒤 refusals에 남긴다", async (_, steps) => {
+    const requestApproval = vi.fn(async (): Promise<ApprovalDecision> => ({ decision: "allow" }));
+    const { world, outcome } = await run(
+      { steps: [...steps, { answered: 1 }, ...answer] },
+      { requestApproval },
+    );
+    expect(requestApproval).not.toHaveBeenCalled();
+    expect(await world.replies()).toEqual([{ id: 0, result: { decision: "decline" } }]);
+    expect(outcome.outcome).toBe("done");
+    expect(outcome.refusals).toEqual([
+      expect.objectContaining({ kind: "other", reason: expect.stringMatching(/\S/) }),
+    ]);
+  });
+
+  it("명령이 없어도 호스트가 있으면 올린다", async () => {
+    const { seen } = await run({
+      steps: [
+        commandRequest(0, null, { networkApprovalContext: { host: "example.org" } }),
+        { answered: 1 },
+        ...answer,
+      ],
+    });
+    expect(seen.approvals).toEqual([
+      expect.objectContaining({ kind: "command", command: null, host: "example.org" }),
+    ]);
+  });
+
+  it.each([
+    ["networkApprovalContext가 null", { networkApprovalContext: null }],
+    ["host가 null", { networkApprovalContext: { host: null } }],
+    ["host가 없음", { networkApprovalContext: {} }],
+  ])("%s이어도 명령 요청을 올린다", async (_, extra) => {
+    const { seen } = await run({
+      steps: [commandRequest(0, "npm test", extra), { answered: 1 }, ...answer],
+    });
+    expect(seen.approvals).toEqual([expect.objectContaining({ command: "npm test", host: null })]);
+  });
+
+  const moved = {
+    path: "D:\\proj\\a.txt",
+    kind: { type: "update", move_path: "D:\\elsewhere\\a.txt" },
+    diff: "",
+  };
+
+  it("파일 이동은 목적지도 승인 요청에 보여 준다", async () => {
+    const { seen } = await run({
+      steps: [fileItem([moved]), fileRequest(), { answered: 1 }, ...answer],
+    });
+    expect(seen.approvals).toHaveLength(1);
+    expect(seen.approvals[0]?.files).toEqual([
+      { path: moved.path, change: "delete" },
+      { path: moved.kind.move_path, change: "add" },
+    ]);
+  });
+
+  it("옮긴 파일은 목적지도 edited에 남는다", async () => {
+    const { outcome } = await run({
+      steps: [
+        {
+          notify: "item/completed",
+          params: {
+            turnId: "turn-1",
+            item: { type: "fileChange", id: "m", changes: [moved], status: "completed" },
+          },
+        },
+        ...answer,
+      ],
+    });
+    expect([...(outcome.edited ?? [])].sort()).toEqual([moved.path, moved.kind.move_path].sort());
+  });
+
+  it("모르는 변경 종류는 update로 보여 준다", async () => {
+    const { seen } = await run({
+      steps: [
+        fileItem([{ path: added.path, kind: { type: "chmod" }, diff: "" }]),
+        fileRequest(),
+        { answered: 1 },
+        ...answer,
+      ],
+    });
+    expect(seen.approvals[0]?.files).toEqual([{ path: added.path, change: "update" }]);
   });
 
   it.each([
@@ -614,15 +714,43 @@ describe("Codex 중단과 프로세스", { timeout: 30_000 }, () => {
     await expectGone(await world.pids());
   });
 
-  it("정상으로 끝났는데 app-server가 남으면 트리를 끈다", async () => {
-    const { world, outcome } = await run({
-      stubborn: true,
-      steps: [{ spawn: true }, ...answer],
-    });
-    expect(outcome.outcome).toBe("done");
+  it.each([
+    ["app-server가 남는 경우", true],
+    ["stdin을 닫으면 끝나는 경우", false],
+  ])("정상으로 끝난 턴도 자식까지 끈다: %s", async (_, stubborn) => {
+    const { world, outcome } = await run({ stubborn, steps: [{ spawn: true }, ...answer] });
+    expect(outcome).toMatchObject({ outcome: "done", text: "끝냈습니다" });
     const pids = await world.pids();
     expect(pids).toHaveLength(2);
     await expectGone(pids);
+    // stdin을 먼저 닫으면 app-server가 바로 끝나 자식을 찾을 수 없다.
+    expect((await world.log()).map((entry) => entry.event)).not.toContain("stdin-end");
+  });
+
+  it("자식이 stdout을 잡은 채 app-server가 죽으면 failed로 끝난다", async () => {
+    const { outcome } = await run({
+      steps: [{ spawn: "hold" }, message("반쯤 한 답"), { exit: 1 }],
+    });
+    expect(outcome.outcome).toBe("failed");
+  });
+
+  it("완료를 알리고 죽었으면 자식이 stdout을 잡고 있어도 done이다", async () => {
+    const { outcome } = await run({ steps: [{ spawn: "hold" }, ...answer, { exit: 0 }] });
+    expect(outcome).toMatchObject({ outcome: "done", text: "끝냈습니다" });
+  });
+
+  it("stderr를 많이 써도 멈추지 않는다", async () => {
+    const { outcome } = await run({ steps: [{ stderr: 2_000_000 }, ...answer] });
+    expect(outcome.outcome).toBe("done");
+  });
+
+  it("죽은 이유에는 stderr의 끝부분만 남긴다", async () => {
+    const { outcome } = await run({
+      steps: [{ stderr: 1_000_000, tail: "STDERR-TAIL-MARKER" }, { exit: 1 }],
+    });
+    expect(outcome.outcome).toBe("failed");
+    expect(outcome.error).toContain("STDERR-TAIL-MARKER");
+    expect(outcome.error?.length).toBeLessThan(6000);
   });
 
   it("다른 일의 열린 폴더는 섞이지 않는다", async () => {

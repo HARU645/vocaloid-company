@@ -163,6 +163,22 @@ describe("승인 요청 변환", () => {
     });
   });
 
+  it("이동은 원래 경로의 delete와 목적지의 add다. 모르는 종류는 update다", () => {
+    const files = [
+      { path: "/a", kind: { type: "update", move_path: "/b" } },
+      { path: "/c", kind: { type: "update", move_path: null } },
+      { path: "/d", kind: { type: "chmod" } },
+    ] as unknown as FileChange[];
+    expect(
+      toApprovalRequest("item/fileChange/requestApproval", params, () => files)?.files,
+    ).toEqual([
+      { path: "/a", change: "delete" },
+      { path: "/b", change: "add" },
+      { path: "/c", change: "update" },
+      { path: "/d", change: "update" },
+    ]);
+  });
+
   it("모르는 요청은 null이다", () => {
     expect(toApprovalRequest("item/permissions/requestApproval", params, none)).toBeNull();
     expect(toApprovalRequest("item/tool/call", params, none)).toBeNull();

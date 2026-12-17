@@ -35,8 +35,9 @@ export async function runJob(
     if (!lock) return;
     try {
       await recover(store, job);
-      while (await runNextTurn(store, job, drivers, options)) {
-        // 쌓인 지시가 없어질 때까지 돈다.
+      let continuing = false;
+      while (await runNextTurn(store, job, drivers, options, continuing)) {
+        continuing = true;
       }
     } finally {
       await lock.release();
@@ -58,6 +59,8 @@ export function initialState(job: JobRecord): JobStateFile {
     edited: [],
     taken: [],
     approvals: [],
+    decisions: [],
+    delivered: [],
     uncertain: [],
     droppedInstructions: 0,
     updatedAt: new Date().toISOString(),
@@ -86,6 +89,7 @@ async function runNextTurn(
   job: JobRecord,
   drivers: readonly WorkerDriver[],
   options: RunnerOptions,
+  continuing: boolean,
 ): Promise<boolean> {
   const previous = (await store.readState(job.id)) ?? initialState(job);
   const entries = await store.inbox(job.id);
@@ -100,8 +104,16 @@ async function runNextTurn(
     }),
   );
   const added = await Promise.all(prompts.map((name) => store.readGrants(job.id, name)));
+  const keepAnswer = continuing && previous.state === "done";
+  // 서버가 다음에 조회하기 전에 턴이 바뀌어도 방금 보낸 답과 지시를 확인할 수 있어야 한다.
+  const decisionsBefore = continuing ? (previous.decisions ?? []) : [];
+  const deliveredBefore = continuing ? (previous.delivered ?? []) : [];
   const state: JobStateFile = {
     ...initialState(job),
+    text: keepAnswer ? previous.text : null,
+    refusals: keepAnswer ? previous.refusals : [],
+    decisions: decisionsBefore,
+    delivered: deliveredBefore,
     conversationId: previous.conversationId,
     grants: added.reduce<Grants>((all, g) => (g ? mergeGrants(all, g) : all), previous.grants),
     edited: previous.edited ?? [],
@@ -113,7 +125,8 @@ async function runNextTurn(
   const writer = new StateWriter(store, job.id, state);
   const desk = new ApprovalDesk({
     timeoutMs: options.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
-    save: (approvals) => writer.update({ approvals }),
+    save: (approvals, decisions) =>
+      writer.update({ approvals, decisions: [...decisionsBefore, ...decisions] }),
   });
   const watcher = new InboxWatcher({
     store,
@@ -122,6 +135,7 @@ async function runNextTurn(
     pollMs: options.pollMs ?? POLL_MS,
     desk,
     saveTaken: (taken) => writer.update({ taken }),
+    saveDelivered: (delivered) => writer.update({ delivered: [...deliveredBefore, ...delivered] }),
     onCancel: () => {
       desk.close();
       controller.abort();
@@ -165,6 +179,7 @@ async function runNextTurn(
   await events;
 
   const final = finishTurn(latest, outcome, watcher.taken, desk.refusals);
+  final.delivered = [...deliveredBefore, ...watcher.delivered];
   if (final.state === "cancelled") {
     // 중단보다 먼저 쌓인 지시도 함께 버린다. 중단 뒤에 온 지시는 다음 턴에서 돈다.
     const now = await store.inbox(job.id);
@@ -197,9 +212,12 @@ function finishTurn(
     ...latest,
     state: outcome.outcome,
     conversationId: outcome.conversationId ?? latest.conversationId,
-    text: outcome.text,
+    text:
+      latest.text && outcome.text
+        ? `${latest.text}\n\n---\n\n${outcome.text}`
+        : latest.text || outcome.text,
     error: outcome.error,
-    refusals: [...outcome.refusals, ...refusals],
+    refusals: [...latest.refusals, ...outcome.refusals, ...refusals],
     edited: [...new Set([...(latest.edited ?? []), ...(outcome.edited ?? [])])],
     approvals: [],
     uncertain,

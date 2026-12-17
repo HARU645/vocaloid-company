@@ -1,7 +1,8 @@
 // M9 명세 7절의 권한 판정.
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, parse, sep } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sensitiveReason } from "../src/approval/sensitive-folders.js";
 import {
   judgeTool,
   type PermissionScope,
@@ -11,6 +12,67 @@ import type { Refusal } from "../src/engine/types.js";
 import { claudeDirs } from "./m9-claude-fixtures.js";
 
 const windows = process.platform === "win32";
+
+// 파일 시스템 호출을 지켜본다. 네트워크 경로는 적어 두고 로컬의 없는 곳으로 바꿔, 실제로 접속하지 않는다.
+const spy = vi.hoisted(() => {
+  const network: string[] = [];
+  /** 경로에 이 이름이 들어 있으면 realpath가 네트워크 경로를 돌려준다 */
+  const links = new Map<string, string>();
+  /** 있는 것으로 답할 네트워크 폴더. 작업 폴더가 공유 안에 있는 경우에 쓴다 */
+  const present = new Set<string>();
+  const wrap = (fn: (...args: unknown[]) => unknown, name: string, promised: boolean): unknown =>
+    new Proxy(fn, {
+      apply(target, self, args) {
+        const [path] = args;
+        if (typeof path === "string") {
+          const link = [...links].find(([part]) => path.includes(part));
+          if (link && name.startsWith("realpath")) {
+            if (promised) return Promise.resolve(link[1]);
+            const callback = args.at(-1);
+            if (typeof callback === "function") return callback(null, link[1]);
+            return link[1];
+          }
+          if (present.has(path) && name.startsWith("realpath")) {
+            if (promised) return Promise.resolve(path);
+            const callback = args.at(-1);
+            if (typeof callback === "function") return callback(null, path);
+            return path;
+          }
+          if (/^[\\/]{2}/.test(path)) {
+            network.push(path);
+            args[0] = "m9-blocked-network-path/none";
+          }
+        }
+        return Reflect.apply(target, self, args);
+      },
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        return key === "native" ? wrap(value as typeof fn, name, promised) : value;
+      },
+    });
+  const watch = (module: object, promised: boolean): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(module).map(([name, value]) => [
+        name,
+        typeof value === "function" && /^[a-z]/.test(name)
+          ? wrap(value as (...args: unknown[]) => unknown, name, promised)
+          : value,
+      ]),
+    );
+  return { network, links, present, watch };
+});
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = spy.watch(await importOriginal<object>(), true);
+  return { ...fs, default: fs };
+});
+
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  const fs = spy.watch(original, false);
+  fs.promises = spy.watch(original.promises, true);
+  return { ...fs, default: fs };
+});
 const OWN = "11111111-2222-4333-8444-555555555555";
 const OTHER = "99999999-2222-4333-8444-555555555555";
 
@@ -19,6 +81,9 @@ let closed: PermissionScope;
 let open: PermissionScope;
 
 beforeEach(async () => {
+  spy.network.length = 0;
+  spy.links.clear();
+  spy.present.clear();
   dirs = await claudeDirs();
   closed = {
     cwd: dirs.cwd,
@@ -119,6 +184,22 @@ describe("WebFetch", () => {
     await denied(open, "WebFetch", fetch(url), { kind: "network", target: host });
   });
 
+  it.each(["https://example.org:8443/a", "https://example.org./", "http://EXAMPLE.org.:8080/"])(
+    "%s는 포트와 끝의 점을 빼면 연 도메인이라 허용한다",
+    async (url) => {
+      await allowed(open, "WebFetch", fetch(url));
+    },
+  );
+
+  it.each([
+    "https://evil.com.:443/",
+    "https://api.example.org./",
+    "https://example.org.evil.com./",
+    "https://evil.com:443/example.org",
+  ])("%s는 포트와 점을 떼도 다른 호스트다", async (url) => {
+    await denied(open, "WebFetch", fetch(url));
+  });
+
   it("상위 도메인은 하위 도메인을 열었다고 열리지 않는다", async () => {
     const sub = { ...open, grants: { folders: [], domains: ["docs.example.org"] } };
     await allowed(sub, "WebFetch", fetch("https://docs.example.org/"));
@@ -167,6 +248,17 @@ describe("닫힌 일의 읽기", () => {
   it("~로 적어도 거절한다", async () => {
     await denied(closed, "Read", { file_path: "~/.ssh/id_rsa" });
     await denied(closed, "Grep", { pattern: "x", path: "~" });
+  });
+
+  it("~는 민감한 폴더를 찾는 홈이 아니라 PC의 홈이다", async () => {
+    const docs = join(dirs.userHome, "docs");
+    await mkdir(docs);
+    const scope: PermissionScope = {
+      ...open,
+      userHome: join(dirs.root, "another"),
+      grants: { folders: [{ path: docs, access: "read" }], domains: ["example.org"] },
+    };
+    await allowed(scope, "Read", { file_path: "~/docs/a.txt" });
   });
 
   it("열어 준 폴더는 걸리는 곳이어도 읽는다", async () => {
@@ -219,6 +311,29 @@ describe("연 일의 읽기", () => {
     "Glob pattern %s는 거절한다",
     async (pattern) => {
       await denied(open, "Glob", { pattern });
+    },
+  );
+
+  it.each([
+    "{src,../outside}/*",
+    "{../outside,src}/**",
+    "src/{a,../../outside}/*",
+    "{a,{b,../../outside}}/*",
+  ])("중괄호의 갈래가 밖이면 %s는 거절한다", async (pattern) => {
+    await denied(open, "Glob", { pattern });
+  });
+
+  it("중괄호 갈래에 섞인 절대 경로도 판정한다", async () => {
+    const outside = dirs.outside.replaceAll("\\", "/");
+    await denied(open, "Glob", { pattern: `{src,${outside}}/*` });
+    const user = dirs.userHome.replaceAll("\\", "/");
+    await denied(closed, "Glob", { pattern: `${user}/{docs,.ssh}/*` });
+  });
+
+  it.each(["src/{a,b}/*.ts", "**/*.{ts,tsx}", "app/(main)/*.tsx", "(group)/**/page.ts"])(
+    "안쪽만 가리키는 %s는 허용한다",
+    async (pattern) => {
+      await allowed(open, "Glob", { pattern });
     },
   );
 
@@ -379,7 +494,7 @@ describe("훅과 콜백", () => {
     const refusals: Refusal[] = [];
     const { hooks, canUseTool } = permissionHandlers(scope, (refusal) => refusals.push(refusal));
     const matchers = hooks.PreToolUse ?? [];
-    async function hook(tool: string, input: unknown) {
+    async function hook(tool: string, input: unknown, cwd = scope.cwd, id = "toolu_1") {
       const outputs: object[] = [];
       for (const { hooks: list } of matchers) {
         for (const run of list) {
@@ -389,12 +504,12 @@ describe("훅과 콜백", () => {
                 hook_event_name: "PreToolUse",
                 tool_name: tool,
                 tool_input: input,
-                tool_use_id: "toolu_1",
+                tool_use_id: id,
                 session_id: OWN,
                 transcript_path: "",
-                cwd: scope.cwd,
+                cwd,
               },
-              "toolu_1",
+              id,
               { signal: new AbortController().signal },
             ),
           );
@@ -403,10 +518,10 @@ describe("훅과 콜백", () => {
       expect(outputs).toHaveLength(1);
       return outputs[0];
     }
-    const callback = (tool: string, input: Record<string, unknown>) =>
+    const callback = (tool: string, input: Record<string, unknown>, id = "toolu_1") =>
       canUseTool(tool, input, {
         signal: new AbortController().signal,
-        toolUseID: "toolu_1",
+        toolUseID: id,
         requestId: "r1",
       });
     return { matchers, hook, callback, refusals };
@@ -471,6 +586,31 @@ describe("훅과 콜백", () => {
     expect(refusals).toContainEqual({ kind: "write", target: join(dirs.cwd, ".mcp.json") });
   });
 
+  it("상대 경로는 훅이 주는 cwd를 기준으로 본다", async () => {
+    const { hook } = handlers(open);
+    const sub = join(dirs.cwd, "sub");
+    expect(await hook("Write", { file_path: "a.txt" }, dirs.outside)).toEqual(decision("deny"));
+    expect(await hook("Write", { file_path: "../a.txt" }, sub)).toEqual({});
+    expect(await hook("Read", { file_path: "a.txt" }, dirs.outside)).toEqual(decision("deny"));
+    // 기준만 바뀌고 허용 범위는 그대로다.
+    const inside = join(dirs.cwd, "a.txt");
+    expect(await hook("Write", { file_path: inside }, dirs.outside)).toEqual({});
+  });
+
+  it("path를 생략한 검색도 훅의 cwd를 뒤지는 것으로 본다", async () => {
+    const { hook } = handlers(closed);
+    expect(await hook("Grep", { pattern: "KEY" }, dirs.userHome)).toEqual(decision("deny"));
+  });
+
+  it("콜백은 같은 toolUseID의 훅이 준 cwd를 쓴다", async () => {
+    const { hook, callback } = handlers(closed);
+    const relative = { file_path: ".ssh/id_rsa" };
+    await hook("Read", relative, dirs.userHome, "toolu_home");
+    await hook("Read", relative, dirs.cwd, "toolu_project");
+    expect(await callback("Read", relative, "toolu_home")).toMatchObject({ behavior: "deny" });
+    expect(await callback("Read", relative, "toolu_project")).toMatchObject({ behavior: "allow" });
+  });
+
   it("판정 중 오류가 나면 거절한다", async () => {
     const broken = {
       get file_path(): string {
@@ -480,5 +620,93 @@ describe("훅과 콜백", () => {
     const { hook, callback } = handlers(closed);
     expect(await callback("Read", broken)).toMatchObject({ behavior: "deny" });
     expect(await hook("Write", broken)).toEqual(decision("deny"));
+  });
+});
+
+describe.runIf(windows)("네트워크 경로", () => {
+  const calls = (scope: PermissionScope) =>
+    [
+      ["Read", { file_path: "\\\\server\\share\\a.txt" }],
+      ["Read", { file_path: "//server/share/a.txt" }],
+      ["Read", { file_path: "\\\\?\\C:\\Windows\\win.ini" }],
+      ["Read", { file_path: "\\\\.\\pipe\\x" }],
+      ["Write", { file_path: "\\\\server\\share\\a.txt" }],
+      ["Edit", { file_path: "//server/share/a.txt" }],
+      ["NotebookEdit", { notebook_path: "\\\\server\\share\\a.ipynb" }],
+      ["Glob", { pattern: "*", path: "\\\\server\\share" }],
+      ["Glob", { pattern: "//server/share/**/*" }],
+      ["Glob", { pattern: "{src,//server/share}/*" }],
+      ["Grep", { pattern: "x", path: "//server/share" }],
+    ].map(([tool, input]) => [scope, tool, input] as const);
+
+  it.each(["closed", "open"])("%s 일은 파일 시스템을 건드리기 전에 거절한다", async (kind) => {
+    for (const [scope, tool, input] of calls(kind === "open" ? open : closed)) {
+      await denied(scope, tool as string, input as Record<string, unknown>);
+    }
+    expect(spy.network).toEqual([]);
+  });
+
+  it("작업 폴더가 그 공유 안에 있으면 그 안은 허용하고 다른 서버는 거절한다", async () => {
+    const cwd = "\\\\server\\share\\project";
+    const scope = { ...closed, cwd };
+    spy.present.add(cwd);
+    await allowed(scope, "Write", { file_path: `${cwd}\\a.txt` });
+    spy.network.length = 0;
+    await denied(scope, "Read", { file_path: "\\\\other\\share\\a.txt" });
+    expect(spy.network.filter((path) => path.includes("other"))).toEqual([]);
+  });
+
+  it("링크를 푼 결과가 네트워크 경로면 거절한다", async () => {
+    await writeFile(join(dirs.cwd, "m9-netlink.txt"), "");
+    spy.links.set("m9-netlink", "\\\\server\\share\\a.txt");
+    await denied(closed, "Read", { file_path: join(dirs.cwd, "m9-netlink.txt") });
+    await denied(closed, "Write", { file_path: join(dirs.cwd, "m9-netlink.txt") });
+  });
+});
+
+describe("민감한 폴더의 실제 경로와 이름 그대로의 경로", () => {
+  const link = (target: string, path: string) => symlink(target, path, "junction");
+
+  /** userHome/.ssh를 다른 곳(vault/ssh)을 가리키는 링크로 바꾼다 */
+  async function movedKeys() {
+    const vault = join(dirs.root, "vault", "ssh");
+    await mkdir(vault, { recursive: true });
+    await writeFile(join(vault, "id_rsa"), "secret");
+    const name = join(dirs.userHome, ".ssh");
+    await rm(name, { recursive: true });
+    await link(vault, name);
+    return { vault, name };
+  }
+
+  it("보통 폴더는 묻지 않고, 드라이브와 홈 전체는 묻는다", async () => {
+    expect(await sensitiveReason(dirs.outside, dirs.userHome)).toBeNull();
+    for (const folder of [parse(dirs.userHome).root, dirs.userHome, dirs.root]) {
+      expect(await sensitiveReason(folder, dirs.userHome), folder).toEqual(expect.any(String));
+    }
+  });
+
+  it(".ssh가 링크여도 이름 그대로의 경로와 실제 경로가 모두 걸린다", async () => {
+    const { vault, name } = await movedKeys();
+    for (const folder of [name, vault, join(vault, "id_rsa"), join(dirs.root, "vault")]) {
+      expect(await sensitiveReason(folder, dirs.userHome), folder).toEqual(expect.any(String));
+    }
+    expect(await sensitiveReason(dirs.outside, dirs.userHome)).toBeNull();
+  });
+
+  it("홈을 다른 이름으로 받아도 실제 경로가 걸린다", async () => {
+    const alias = join(dirs.root, "home-alias");
+    await link(dirs.userHome, alias);
+    for (const folder of [dirs.userHome, join(dirs.userHome, ".ssh")]) {
+      expect(await sensitiveReason(folder, alias), folder).toEqual(expect.any(String));
+    }
+    const scope = { ...closed, userHome: alias };
+    await denied(scope, "Read", { file_path: join(dirs.userHome, ".ssh", "id_rsa") });
+  });
+
+  it("닫힌 일은 링크된 .ssh를 어느 경로로도 읽지 못한다", async () => {
+    const { vault, name } = await movedKeys();
+    await denied(closed, "Read", { file_path: join(name, "id_rsa") });
+    await denied(closed, "Read", { file_path: join(vault, "id_rsa") });
+    await denied(closed, "Grep", { pattern: "x", path: vault });
   });
 });

@@ -79,6 +79,10 @@ export interface ApprovalAnswer {
 }
 
 export interface AnswerOutcome {
+  /** 이 호출이 넣은 답이 실제로 처리됐는지 */
+  applied: boolean;
+  /** 다른 서버의 답과 시한 만료를 포함한 실제 결정. 확인하지 못하면 null */
+  decision: ApprovalAnswer["decision"] | null;
   /** 답이 처리된 뒤의 상태 */
   state: JobState;
   /** 아직 답을 기다리는 나머지 요청 */

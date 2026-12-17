@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import type { ApprovalAnswer, ApprovalRequest, PendingApproval, Refusal } from "../types.js";
 import type { ApprovalDecision } from "./driver.js";
+import type { ApprovalRecord } from "./job-store.js";
 
 export const APPROVAL_TIMEOUT_MS = 60 * 60 * 1000;
 const EXPIRED = { decision: "deny", reason: "1시간 안에 답이 없어 거절했습니다" } as const;
@@ -10,7 +11,7 @@ export interface ApprovalDeskOptions {
   timeoutMs?: number;
   now?: () => number;
   /** 기다리는 목록이 바뀔 때마다 state.json에 쓴다. 쓰지 못하면 던진다 */
-  save: (pending: PendingApproval[]) => Promise<void>;
+  save: (pending: PendingApproval[], decisions: ApprovalRecord[]) => Promise<void>;
 }
 
 export class ApprovalDesk {
@@ -19,6 +20,7 @@ export class ApprovalDesk {
 
   private readonly waiting = new Map<string, (decision: ApprovalDecision) => void>();
   private pending: PendingApproval[] = [];
+  private decisions: ApprovalRecord[] = [];
   private closed = false;
   private writing = Promise.resolve();
   private readonly now: () => number;
@@ -34,7 +36,7 @@ export class ApprovalDesk {
     let id: string;
     do {
       id = `req-${randomBytes(4).toString("hex")}`;
-    } while (this.waiting.has(id));
+    } while (this.waiting.has(id) || this.decisions.some((record) => record.id === id));
     const item: PendingApproval = {
       ...request,
       id,
@@ -47,7 +49,7 @@ export class ApprovalDesk {
         if (this.closed) return;
         const next = [...this.pending, item];
         try {
-          await this.options.save(next);
+          await this.options.save(next, this.decisions);
           if (!this.closed) this.pending = next;
         } catch {
           this.finish(item, {
@@ -60,7 +62,7 @@ export class ApprovalDesk {
   }
 
   /** 목록에서 뺀 것을 저장한 뒤 드라이버에게 답을 준다. */
-  answer(answer: ApprovalAnswer): Promise<boolean> {
+  answer(answer: ApprovalAnswer, by: string | null = null): Promise<boolean> {
     return this.enqueue(async () => {
       const item = this.pending.find((request) => request.id === answer.requestId);
       if (!item) return false;
@@ -70,6 +72,7 @@ export class ApprovalDesk {
         answer.decision === "allow"
           ? { decision: "allow" }
           : { decision: "deny", reason: answer.reason },
+        by,
       );
     });
   }
@@ -90,12 +93,18 @@ export class ApprovalDesk {
     this.pending = [];
   }
 
-  private async decide(item: PendingApproval, decision: ApprovalDecision): Promise<boolean> {
+  private async decide(
+    item: PendingApproval,
+    decision: Exclude<ApprovalDecision, { decision: "aborted" }>,
+    by: string | null = null,
+  ): Promise<boolean> {
     if (this.closed) return false;
     const next = this.pending.filter((request) => request !== item);
-    await this.options.save(next);
+    const decisions = [...this.decisions, { id: item.id, decision: decision.decision, by }];
+    await this.options.save(next, decisions);
     if (this.closed) return false;
     this.pending = next;
+    this.decisions = decisions;
     this.finish(item, decision);
     return true;
   }

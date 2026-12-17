@@ -12,6 +12,7 @@ import {
   assistant,
   claudeWorld,
   expectGone,
+  type FakeRun,
   init,
   noGrants,
   result,
@@ -68,6 +69,41 @@ async function denies(options: Options, tool: string, input: object) {
 }
 
 afterEach(() => vi.useRealTimers());
+
+// 가짜 시계를 걸기 전의 진짜 타이머
+const realTimeout = setTimeout;
+const realDelay = (ms: number) => new Promise((resolve) => realTimeout(resolve, ms));
+
+/**
+ * 가짜 시계가 걸린 뒤 step씩 넘긴다. 실제 입출력이 끼어들 틈은 setImmediate로 준다.
+ * closed가 true가 된 뒤에는 실제 100ms에 200ms씩만 넘긴다. 빨리 넘기면 taskkill이 도는 동안
+ * killTree의 확인 시한이 지나 버린다.
+ * 실제 시간 20초 안에 끝나지 않으면 가짜 claude를 죽여 턴을 풀고 실패한다.
+ */
+async function drive(
+  world: World,
+  finished: () => boolean,
+  step: number,
+  closed: () => boolean = () => false,
+) {
+  const started = performance.now();
+  // 3시간을 넘겨도 닫지 않으면 더 넘기지 않는다.
+  let advanced = 0;
+  while (!finished() && performance.now() - started < 20_000) {
+    if (closed()) await realDelay(100);
+    else await new Promise((resolve) => setImmediate(resolve));
+    if (!vi.isFakeTimers() || advanced > 3 * 60 * 60_000) continue;
+    const next = closed() ? Math.min(step, 200) : step;
+    advanced += next;
+    await vi.advanceTimersByTimeAsync(next);
+  }
+  vi.useRealTimers();
+  const stuck = !finished();
+  if (stuck) for (const pid of await world.pids()) process.kill(pid, "SIGKILL");
+  expect(stuck, "턴이 끝나지 않음").toBe(false);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("ClaudeDriver의 검사", () => {
   async function check(version: string) {
@@ -318,6 +354,7 @@ describe("Claude 턴", { timeout: 30_000 }, () => {
     world.flags.push("child", "stubborn");
     let waited = 0;
     let finished = false;
+    let closed = false;
     const fake = world.driver(async function* (run) {
       const { exited } = run.spawn();
       yield init(run.sessionId);
@@ -330,6 +367,7 @@ describe("Claude 턴", { timeout: 30_000 }, () => {
       const started = Date.now();
       void run.drained.then(() => {
         waited = Date.now() - started;
+        closed = true;
       });
       yield result("개발 서버를 띄웠습니다");
       await exited;
@@ -337,12 +375,12 @@ describe("Claude 턴", { timeout: 30_000 }, () => {
     const outcome = fake.driver.runTurn(turnHarness(world.job).input).finally(() => {
       finished = true;
     });
-    // 가짜 시계가 걸린 뒤 1분씩 넘긴다. 실제 입출력이 끼어들 틈은 setImmediate로 준다.
-    while (!finished) {
-      await new Promise((resolve) => setImmediate(resolve));
-      if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000);
-    }
-    vi.useRealTimers();
+    await drive(
+      world,
+      () => finished,
+      4000,
+      () => closed,
+    );
     const done = await outcome;
     expect(done).toMatchObject({ outcome: "done" });
     expect(done.text).toContain("개발 서버를 띄웠습니다");
@@ -404,6 +442,136 @@ describe("Claude 턴", { timeout: 30_000 }, () => {
     );
     expect(outcome.edited).toEqual([file]);
     expect(seen.progress.at(-1)).toMatchObject({ lastTool: "Write", toolCalls: 1 });
+  });
+});
+
+describe("Claude stderr", { timeout: 30_000 }, () => {
+  /** 가짜 claude가 stderr를 다 쓸 때까지 기다린다. 읽는 쪽이 없으면 다 쓰지 못한다. */
+  async function ready(child: ReturnType<FakeRun["spawn"]>["child"]) {
+    const signal = AbortSignal.timeout(10_000);
+    await new Promise<void>((resolve, reject) => {
+      child.stdout?.once("data", () => resolve());
+      signal.addEventListener("abort", () => reject(new Error("stderr가 막혀 멈춤")));
+    });
+  }
+
+  async function noisy(finish: boolean) {
+    const world = await claudeWorld();
+    world.flags.push("noisy");
+    return turn(
+      async function* (run) {
+        const { child } = run.spawn();
+        yield init(run.sessionId);
+        await run.next();
+        await ready(child);
+        // 마지막 조각이 이쪽에 닿을 틈
+        await sleep(300);
+        if (finish) {
+          yield result("끝냈습니다");
+          await run.drained;
+        }
+      },
+      {},
+      world,
+    );
+  }
+
+  it("1MB 넘게 써도 멈추지 않는다", async () => {
+    expect((await noisy(true)).outcome).toMatchObject({ outcome: "done", text: "끝냈습니다" });
+  });
+
+  it("result 없이 끝나면 stderr의 끝부분을 이유에 담는다", async () => {
+    const { outcome } = await noisy(false);
+    expect(outcome.outcome).toBe("failed");
+    expect(outcome.error).toContain("STDERR-TAIL-MARKER");
+    expect(outcome.error?.length).toBeLessThan(6000);
+  });
+});
+
+describe("Claude 늦게 시작한 턴", { timeout: 40_000 }, () => {
+  it("입력을 닫은 뒤에 새 턴이 시작되면 끄지 않고 그 result를 기다린다", async () => {
+    const world = await claudeWorld();
+    world.flags.push("stubborn");
+    let survived = false;
+    const { outcome } = await turn(
+      async function* (run) {
+        const { exited } = run.spawn();
+        yield init(run.sessionId);
+        await run.next();
+        yield result("본 답변");
+        await run.drained;
+        yield init(run.sessionId);
+        yield assistant([toolUse("Write")]);
+        // 입력을 닫고 5초 뒤에 끄는 시한을 넘긴다.
+        await sleep(6500);
+        survived = await alive((await world.pids())[0] as number);
+        yield result("늦게 시작한 턴의 답", taskOrigin);
+        await exited;
+      },
+      {},
+      world,
+    );
+    expect(survived).toBe(true);
+    expect(outcome.outcome).toBe("done");
+    expect(outcome.text).toMatch(/^본 답변[\s\S]*늦게 시작한 턴의 답/);
+    await expectGone(await world.pids());
+  });
+
+  it.each(["던지고", "조용히"])("새 턴이 result 없이 %s 끝나면 failed다", async (how) => {
+    const { outcome } = await turn(async function* (run) {
+      yield init(run.sessionId);
+      await run.next();
+      yield tasks("local_bash");
+      yield result("앞의 답변");
+      yield tasks();
+      yield init(run.sessionId);
+      yield assistant([toolUse("Bash")]);
+      if (how === "던지고") throw new Error("Claude Code process exited with code 1");
+    });
+    expect(outcome).toMatchObject({ outcome: "failed", error: expect.stringMatching(/\S/) });
+    expect(outcome.text).toContain("앞의 답변");
+  });
+
+  it("서브에이전트만 남고 1시간 동안 조용하면 본 답변을 남기고 끝낸다", async () => {
+    const world = await claudeWorld();
+    world.flags.push("child", "stubborn");
+    let waited = 0;
+    let finished = false;
+    let closed = false;
+    const fake = world.driver(async function* (run) {
+      const { exited } = run.spawn();
+      yield init(run.sessionId);
+      await run.next();
+      yield tasks("local_agent");
+      await vi.waitFor(async () => expect(await world.pids()).toHaveLength(2), { timeout: 10_000 });
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+      });
+      const started = Date.now();
+      void run.drained.then(() => {
+        waited = Date.now() - started;
+        closed = true;
+      });
+      yield result("본 답변");
+      await exited;
+    });
+    const outcome = fake.driver.runTurn(turnHarness(world.job).input).finally(() => {
+      finished = true;
+    });
+    await drive(
+      world,
+      () => finished,
+      4000,
+      () => closed,
+    );
+    expect(closed, "입력을 닫지 않음").toBe(true);
+    const done = await outcome;
+    expect(done.outcome).toBe("done");
+    expect(done.text).toContain("본 답변");
+    expect(done.text).toMatch(/껐/);
+    expect(waited).toBeGreaterThanOrEqual(60 * 60_000);
+    expect(waited).toBeLessThan(70 * 60_000);
+    await expectGone(await world.pids());
   });
 });
 
@@ -508,6 +676,73 @@ describe("Claude 중단과 프로세스", { timeout: 40_000 }, () => {
     );
     expect(outcome.outcome).toBe("cancelled");
     expect(calls.interrupt).toBe(1);
+    await expectGone(await world.pids());
+  });
+
+  it("중단하면 아직 보내지 않은 입력은 버린다", async () => {
+    const world = await claudeWorld();
+    const rest: (string | undefined)[] = [];
+    let ready!: () => void;
+    const running = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const fake = world.driver(
+      async function* (run) {
+        const input = run.prompt[Symbol.asyncIterator]();
+        yield init(run.sessionId);
+        await input.next();
+        yield assistant([toolUse("Bash")]);
+        ready();
+        await run.interrupted;
+        await sleep(200);
+        for (;;) {
+          const next = await Promise.race([input.next(), sleep(1000).then(() => null)]);
+          if (next === null || next.done) break;
+          rest.push(textOf(next.value));
+        }
+        yield result("", { subtype: "error_during_execution", is_error: true });
+      },
+      { manualInput: true },
+    );
+    const harness = turnHarness(world.job);
+    const outcome = fake.driver.runTurn(harness.input);
+    const steer = await harness.steerable;
+    await running;
+    // 넣지 못했다면 버릴 것도 없어 아래 단언이 뜻을 잃는다.
+    expect(await steer({ id: "a.json", text: "중단 직전의 지시" })).toBe(true);
+    harness.controller.abort();
+    expect((await outcome).outcome).toBe("cancelled");
+    expect(rest).toEqual([]);
+  });
+
+  it("interrupt의 답에 still_queued가 있으면 기다리지 않고 끈다", async () => {
+    const world = await claudeWorld();
+    world.flags.push("child", "stubborn");
+    let ready!: () => void;
+    const running = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const fake = world.driver(async function* (run) {
+      const { exited } = run.spawn();
+      yield init(run.sessionId);
+      await run.next();
+      await vi.waitFor(async () => expect(await world.pids()).toHaveLength(2), { timeout: 10_000 });
+      run.receipt = { still_queued: ["queued-uuid"] };
+      ready();
+      await exited;
+      throw new Error("Claude Code process exited");
+    });
+    const harness = turnHarness(world.job);
+    let finished = false;
+    const outcome = fake.driver.runTurn(harness.input).finally(() => {
+      finished = true;
+    });
+    await running;
+    // 가짜 시계를 넘기지 않으므로, 3초를 기다렸다 끄는 구현은 끝나지 못한다.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    harness.controller.abort();
+    await drive(world, () => finished, 0);
+    expect((await outcome).outcome).toBe("cancelled");
     await expectGone(await world.pids());
   });
 

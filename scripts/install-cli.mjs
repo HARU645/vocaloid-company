@@ -7,6 +7,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -73,6 +74,41 @@ function remove(path) {
   rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 }
 
+/**
+ * 옛 폴더를 지우기 전에 옆으로 옮긴다. 도는 작업이 잡고 있으면 옮기기에서 실패해 옛 폴더가 온전히 남고,
+ * 지우다 만 버전 폴더가 생기지 않는다.
+ */
+function replace(staged, target) {
+  const old = `${staged}-old`;
+  remove(old);
+  if (existsSync(target)) renameWhenFree(target, old);
+  try {
+    renameWhenFree(staged, target);
+  } catch (error) {
+    if (existsSync(old)) renameWhenFree(old, target);
+    throw error;
+  }
+  try {
+    remove(old);
+  } catch {
+    console.log(`옛 폴더를 지우지 못했습니다: ${old}. 일이 끝난 뒤 지우세요.`);
+  }
+}
+
+/** 같은 버전을 다시 설치해도 차단 표시와 되돌릴 버전이 사라지면 안 된다. */
+function kept(current, version) {
+  if (!existsSync(current)) return {};
+  const text = readFileSync(current, "utf8");
+  try {
+    const before = JSON.parse(text);
+    if (before?.version !== version) return {};
+    return { previous: before.previous, blocked: before.blocked };
+  } catch {
+    // 깨진 파일에는 남길 것이 없고, 새로 쓰면 고쳐진다.
+    return {};
+  }
+}
+
 function install(name, given) {
   const cli = CLIS[name];
   const home = resolve(process.env.VOCALOID_HOME?.trim() || join(homedir(), ".vocaloid-company"));
@@ -113,19 +149,24 @@ function install(name, given) {
 
     const target = join(dir, version);
     const exe = join(target, cli.exe);
-    if (existsSync(exe)) {
+    const needed = [cli.exe, ...(cli.required ?? [])];
+    if (needed.every((file) => existsSync(join(target, file)))) {
       console.log(`이미 있습니다: ${exe}`);
     } else {
-      // 실행 파일이 없는 버전 폴더는 망가진 것이라 새 복사본으로 바꾼다.
-      remove(target);
-      renameWhenFree(staged, target);
+      replace(staged, target);
       console.log(`넣었습니다: ${exe}`);
     }
 
     const current = join(dir, "current.json");
-    writeFileSync(`${current}.tmp`, `${JSON.stringify({ version }, null, 2)}\n`);
+    const next = { version, ...kept(current, version) };
+    writeFileSync(`${current}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
     renameWhenFree(`${current}.tmp`, current);
     console.log(`${name} 일꾼이 쓸 버전: ${version}`);
+    if (next.blocked !== undefined) {
+      console.log(
+        `이 버전은 차단된 채입니다(${next.blocked}). npm run update:${name}로 격리를 다시 시험하세요.`,
+      );
+    }
   } finally {
     remove(staged);
   }

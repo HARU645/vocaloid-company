@@ -27,12 +27,16 @@ export async function homeOverlapReason(companyHome: string, cwd: string): Promi
 export async function unsafeWriteReason(
   companyHome: string,
   grants: Grants,
+  { protectsSubfolders = false } = {},
 ): Promise<string | null> {
   const home = await realpath(companyHome).catch(() => companyHome);
-  const own = [home, ...(await ownCode())];
+  const code = await ownCode();
   for (const { path, access } of grants.folders) {
     if (access !== "write") continue;
-    const hit = own.find((dir) => isInside(dir, path)) ?? (isInside(path, home) ? home : undefined);
+    const hit =
+      isInside(path, home) || isInside(home, path)
+        ? home
+        : code.find((dir) => isInside(dir, path) || (!protectsSubfolders && isInside(path, dir)));
     if (hit !== undefined) {
       return `"${path}"를 쓰기로 열면 일꾼이 이 서버의 설정이나 실행 파일(${hit})을 고칠 수 있어 거절했습니다. 필요한 폴더만 좁혀서 열거나 읽기로 여세요.`;
     }

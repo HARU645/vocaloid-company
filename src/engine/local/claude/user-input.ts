@@ -22,6 +22,11 @@ export class UserInput implements AsyncIterable<SDKUserMessage> {
     return uuid;
   }
 
+  /** 중단 때는 SDK가 다음 입력을 기다리는 동안 프로세스부터 정리한다. */
+  discard(): void {
+    this.queue.length = 0;
+  }
+
   /** 이미 넣은 것은 전달된다. 여러 번 불러도 된다. */
   close(): void {
     this.closed = true;

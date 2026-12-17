@@ -117,6 +117,10 @@ export const tasks = (...types: string[]) =>
   });
 
 export interface FakeRun {
+  /** manualInput일 때만 직접 읽는다 */
+  prompt: AsyncIterable<SDKUserMessage>;
+  /** interrupt()의 답 */
+  receipt: { still_queued: string[] } | undefined;
   options: Options;
   sessionId: string;
   /** 다음 입력 메시지. 입력이 닫혔으면 null */
@@ -131,7 +135,7 @@ export interface FakeRun {
 
 export type Script = (run: FakeRun) => AsyncGenerator<SDKMessage, void>;
 
-export function fakeQuery(script: Script) {
+export function fakeQuery(script: Script, { manualInput = false } = {}) {
   const calls = {
     options: [] as Options[],
     received: [] as SDKUserMessage[],
@@ -144,6 +148,7 @@ export function fakeQuery(script: Script) {
     let closed = false;
     let wake = () => {};
     const drained = (async () => {
+      if (manualInput) return;
       for await (const message of prompt) {
         queue.push(message);
         calls.received.push(message);
@@ -157,6 +162,8 @@ export function fakeQuery(script: Script) {
       interrupt = resolve;
     });
     const run: FakeRun = {
+      prompt,
+      receipt: undefined,
       options,
       sessionId: options.resume ?? options.sessionId ?? "session-unset",
       async next() {
@@ -188,6 +195,7 @@ export function fakeQuery(script: Script) {
       async interrupt() {
         calls.interrupt++;
         interrupt();
+        return run.receipt;
       },
       close() {
         calls.close++;
@@ -231,8 +239,8 @@ export async function claudeWorld() {
     createdAt: "2026-12-17T00:00:00.000Z",
     grants: noGrants,
   };
-  const driver = (script: Script) => {
-    const fake = fakeQuery(script);
+  const driver = (script: Script, input?: { manualInput: boolean }) => {
+    const fake = fakeQuery(script, input);
     return { ...fake, driver: new ClaudeDriver(dirs.home, { launch, query: fake.query }) };
   };
   return { ...dirs, exe, job, launches, flags, launch, driver };

@@ -107,10 +107,9 @@ export class LocalEngine implements Engine {
       const deadline = Date.now() + 3000;
       while (Date.now() < deadline) {
         await pause(deadline);
-        const latest = await this.store.readState(jobId).catch((error: unknown) => {
-          throw unreadable(jobId, error);
-        });
-        if (latest?.taken.includes(name)) return { delivery: "applied" };
+        const latest = await this.store.readState(jobId).catch(() => null);
+        if (!latest) break;
+        if (latest.delivered?.includes(name)) return { delivery: "applied" };
       }
     }
     return { delivery: "queued" };
@@ -146,7 +145,7 @@ export class LocalEngine implements Engine {
   }
 
   async answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome> {
-    const waiting = (view: AnswerOutcome) =>
+    const waiting = (view: Pick<AnswerOutcome, "approvals">) =>
       view.approvals.some((item) => item.id === answer.requestId);
     if (!waiting(visible((await this.read(jobId)).state))) {
       throw new EngineError(
@@ -154,13 +153,17 @@ export class LocalEngine implements Engine {
         `승인 요청 "${answer.requestId}"은 이미 끝났거나 시한이 지났을 수 있습니다. status로 기다리는 요청을 확인하세요.`,
       );
     }
-    await this.store.addAnswer(jobId, answer).catch((error: unknown) => {
+    const name = await this.store.addAnswer(jobId, answer).catch((error: unknown) => {
       throw isMissing(error) ? notFound(jobId) : unreadable(jobId, error);
     });
     const deadline = Date.now() + 5000;
     for (;;) {
-      const view = visible((await this.read(jobId)).state);
-      if (!waiting(view) || Date.now() >= deadline) return view;
+      const { state } = await this.read(jobId);
+      const view = visible(state);
+      if (!waiting(view) || Date.now() >= deadline) {
+        const record = state.decisions?.find((item) => item.id === answer.requestId);
+        return { ...view, applied: record?.by === name, decision: record?.decision ?? null };
+      }
       await pause(deadline);
     }
   }
@@ -298,7 +301,7 @@ export class LocalEngine implements Engine {
   }
 }
 
-function visible(state: JobStateFile): AnswerOutcome {
+function visible(state: JobStateFile): Pick<AnswerOutcome, "state" | "approvals"> {
   const approvals = state.state === "running" ? (state.approvals ?? []) : [];
   return { state: approvals.length ? "needs_permission" : state.state, approvals };
 }

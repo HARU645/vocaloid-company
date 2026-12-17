@@ -1,4 +1,5 @@
 // 가짜 claude 프로세스. 입력이 닫히면 끝난다. stubborn이면 남고, child면 자식을 하나 띄운다.
+// noisy면 stderr에 2MB를 쓴다.
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
@@ -17,6 +18,12 @@ if (flags.has("child")) {
   record(child.pid);
 }
 record(process.pid);
+if (flags.has("noisy")) {
+  // 상대가 stderr를 읽지 않으면 파이프가 차서 "ready"를 영영 보내지 못한다.
+  process.stderr.write(`${"x".repeat(2_000_000)}\nSTDERR-TAIL-MARKER\n`, () =>
+    process.stdout.write("ready\n"),
+  );
+}
 process.stdin.on("data", () => {});
 process.stdin.on("end", () => {
   if (!flags.has("stubborn")) process.exit(0);

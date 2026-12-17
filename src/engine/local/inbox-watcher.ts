@@ -1,7 +1,7 @@
 // 턴이 도는 동안 inbox를 본다. 중단, 승인 답, 도는 중 지시를 순서대로 처리한다.
 import type { ApprovalDesk } from "./approval-desk.js";
 import type { SteerTurn } from "./driver.js";
-import type { JobStore } from "./job-store.js";
+import type { InboxEntry, JobStore } from "./job-store.js";
 
 export interface InboxWatcherOptions {
   store: JobStore;
@@ -14,6 +14,7 @@ export interface InboxWatcherOptions {
   onCancel: () => void;
   /** 이 턴이 가져간 지시 전체를 state.json에 쓴다. 쓰지 못하면 던진다 */
   saveTaken: (names: string[]) => Promise<void>;
+  saveDelivered?: (names: string[]) => Promise<void>;
 }
 
 export class InboxWatcher {
@@ -29,6 +30,10 @@ export class InboxWatcher {
 
   get taken(): readonly string[] {
     return this.names;
+  }
+
+  get delivered(): string[] {
+    return this.names.slice(this.options.initial.length);
   }
 
   start(): void {
@@ -53,21 +58,28 @@ export class InboxWatcher {
     await this.polling;
   }
 
+  private checkCancel(entries: readonly InboxEntry[]): boolean {
+    if (this.stopped) return true;
+    const newest = this.options.initial.at(-1) ?? "";
+    if (!entries.some((entry) => entry.kind === "cancel" && entry.name > newest)) return false;
+    this.stopped = true;
+    clearInterval(this.timer);
+    this.options.onCancel();
+    return true;
+  }
+
   private async poll(): Promise<void> {
-    const { store, jobId, initial, desk, onCancel } = this.options;
+    const { store, jobId, desk } = this.options;
     const entries = await store.inbox(jobId);
-    const newest = initial.at(-1) ?? "";
-    if (entries.some((entry) => entry.kind === "cancel" && entry.name > newest)) {
-      this.stopped = true;
-      clearInterval(this.timer);
-      onCancel();
-      return;
-    }
+    if (this.checkCancel(entries)) return;
 
     for (const { name, kind } of entries) {
       if (kind !== "answer") continue;
       const answer = await store.readAnswer(jobId, name);
-      if (answer) await desk.answer(answer);
+      if (answer) {
+        if (this.checkCancel(await store.inbox(jobId))) return;
+        await desk.answer(answer, name);
+      }
       await store.archive(jobId, [name]);
     }
     await desk.expire();
@@ -85,15 +97,20 @@ export class InboxWatcher {
     if (!receiver || this.stopped) return false;
     const next = [...this.names, id];
     await this.options.saveTaken(next);
-    if (this.receiver === receiver && !this.stopped) {
-      if (await receiver.steer({ id, text })) {
-        this.names = next;
-        return true;
+    try {
+      // taken을 쓰는 동안에도 중단이나 턴 종료가 올 수 있다.
+      const entries = await this.options.store.inbox(this.options.jobId);
+      if (this.checkCancel(entries) || this.receiver !== receiver) return false;
+      if (!(await receiver.steer({ id, text }))) {
+        // 응답을 기다리는 동안 새로 열린 수신 함수는 유지한다.
+        if (this.receiver === receiver) this.receiver = null;
+        return false;
       }
-      // 응답을 기다리는 동안 새로 열린 수신 함수는 유지한다.
-      if (this.receiver === receiver) this.receiver = null;
+      this.names = next;
+      await this.options.saveDelivered?.(this.delivered);
+      return true;
+    } finally {
+      if (this.names !== next) await this.options.saveTaken([...this.names]);
     }
-    await this.options.saveTaken([...this.names]);
-    return false;
   }
 }

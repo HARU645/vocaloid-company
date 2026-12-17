@@ -1,26 +1,18 @@
 // app-server의 알림을 모아 진행 상황, 고친 파일, 턴의 결과로 바꾼다. 프로세스를 모르는 순수한 기록이다.
-import { z } from "zod";
 import type { Progress } from "../../types.js";
-import type { FileChange, Notifications, Turn } from "./protocol.js";
+import { changedFiles } from "./approvals.js";
+import {
+  agentMessage,
+  type FileChange,
+  fileChanges,
+  itemEvent,
+  type Turn,
+  turnCompleted,
+} from "./protocol.js";
 
 export type TurnResult =
   { state: "done"; text: string } | { state: "interrupted" } | { state: "failed"; error: string };
 
-const itemEvent = z.object({
-  threadId: z.string(),
-  item: z.looseObject({ type: z.string() }),
-});
-const fileChanges = z.array(
-  z.object({
-    path: z.string(),
-    kind: z.object({ type: z.enum(["add", "delete", "update"]) }),
-  }),
-);
-const message = z.object({
-  type: z.literal("agentMessage"),
-  text: z.string(),
-  phase: z.string().nullish(),
-});
 const tools = new Set(["commandExecution", "fileChange", "webSearch", "imageView"]);
 
 function failure(error: Turn["error"]): string {
@@ -55,8 +47,8 @@ export class TurnEvents {
 
   accept(method: string, params: unknown): void {
     if (method === "turn/completed") {
-      const event = params as Notifications["turn/completed"] | null;
-      if (event?.threadId === this.threadId && event.turn?.status) this.completed ??= event.turn;
+      const event = turnCompleted.safeParse(params).data;
+      if (event?.threadId === this.threadId) this.completed ??= event.turn;
       return;
     }
     if (method !== "item/started" && method !== "item/completed") return;
@@ -75,11 +67,11 @@ export class TurnEvents {
       if (!files) return;
       if (started && typeof item.id === "string") this.changes.set(item.id, files);
       if (!started && item.status === "completed") {
-        for (const file of files) this.edited.add(file.path);
+        for (const file of changedFiles(files)) this.edited.add(file.path);
       }
     }
     if (!started && event.threadId === this.threadId && item.type === "agentMessage") {
-      const msg = message.safeParse(item).data;
+      const msg = agentMessage.safeParse(item).data;
       if (msg?.phase === "final_answer") this.final = msg.text;
       if (msg && msg.phase == null) this.fallback = msg.text;
     }
@@ -101,8 +93,7 @@ export class TurnEvents {
     if (turn.status !== "completed") return { state: "failed", error: failure(turn.error) };
     let summary: string | undefined;
     for (const item of turn.items ?? []) {
-      if (item?.type !== "agentMessage") continue;
-      const msg = message.safeParse(item).data;
+      const msg = agentMessage.safeParse(item).data;
       if (msg && msg.phase !== "commentary") summary = msg.text;
     }
     const text = this.final ?? summary ?? this.fallback;

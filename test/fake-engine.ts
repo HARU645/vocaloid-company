@@ -121,9 +121,15 @@ export class FakeEngine implements Engine {
   async answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome> {
     this.answerCalls.push({ jobId, answer });
     const job = this.get(jobId);
+    const applied = job.approvals.some(({ id }) => id === answer.requestId);
     job.approvals = job.approvals.filter(({ id }) => id !== answer.requestId);
-    if (job.approvals.length === 0) job.state = "running";
-    return { state: job.state, approvals: job.approvals };
+    if (applied && job.approvals.length === 0) job.state = "running";
+    return {
+      applied,
+      decision: applied ? answer.decision : null,
+      state: job.state,
+      approvals: job.approvals,
+    };
   }
 
   async cancel(jobId: string): Promise<CancelOutcome> {

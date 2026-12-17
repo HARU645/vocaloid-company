@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalDesk } from "../src/engine/local/approval-desk.js";
 import type { LiveInstruction, TurnInput, TurnOutcome } from "../src/engine/local/driver.js";
 import { InboxWatcher } from "../src/engine/local/inbox-watcher.js";
+import { JobStore } from "../src/engine/local/job-store.js";
+import { LocalEngine } from "../src/engine/local/local-engine.js";
 import { initialState } from "../src/engine/local/runner.js";
 import { StateWriter } from "../src/engine/local/state-writer.js";
 import {
@@ -13,6 +15,7 @@ import {
   gate,
   pendingApproval,
   severalPolls,
+  sleep,
   type World,
   world,
 } from "./m9-fixtures.js";
@@ -457,5 +460,123 @@ describe("StateWriter", () => {
     await f.writer.update({ conversationId: "after" });
     expect(await w.store.readState(f.id)).toMatchObject({ conversationId: "after" });
     await f.writer.stop();
+  });
+});
+
+describe("applied means the driver accepted it", () => {
+  async function accepting(w: World, respond: () => Promise<boolean>) {
+    const entered = gate();
+    w.driver.runTurn.mockImplementationOnce(async (input) => {
+      input.onConversation("conversation-1");
+      input.onSteerable(respond);
+      entered.open();
+      await w.release.ready;
+      input.onSteerable(null);
+      return done;
+    });
+    const id = await w.start();
+    await entered.ready;
+    return id;
+  }
+
+  /** state.json의 delivered. 타입에 아직 없어도 읽는다 */
+  const delivered = async (w: World, id: string) =>
+    ((await w.store.readState(id)) as { delivered?: string[] } | null)?.delivered ?? [];
+
+  it("does not answer applied before a slow driver returns", async () => {
+    const w = await world({ liveSteer: true });
+    let accepted = false;
+    const id = await accepting(w, async () => {
+      await sleep(600);
+      accepted = true;
+      return true;
+    });
+    expect(await w.engine.steer(id, "추가")).toEqual({ delivery: "applied" });
+    expect(accepted).toBe(true);
+    expect(await delivered(w, id)).toHaveLength(1);
+  });
+
+  it("answers queued when the driver refuses", async () => {
+    const w = await world({ liveSteer: true });
+    const id = await accepting(w, async () => false);
+    expect(await w.engine.steer(id, "추가")).toEqual({ delivery: "queued" });
+    expect(await delivered(w, id)).toEqual([]);
+  }, 10_000);
+
+  it("answers queued, not an error, when the state cannot be read after sending", async () => {
+    const w = await world({ liveSteer: true });
+    const id = await accepting(w, async () => true);
+    const store = new JobStore(w.store.home);
+    const engine = new LocalEngine({ store, drivers: [w.driver], spawnRunner: vi.fn() });
+    let sent = false;
+    const add = store.addPrompt.bind(store);
+    vi.spyOn(store, "addPrompt").mockImplementation(async (...args) => {
+      const name = await add(...args);
+      sent = true;
+      return name;
+    });
+    const read = store.readState.bind(store);
+    vi.spyOn(store, "readState").mockImplementation(async (jobId) => {
+      if (sent) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      return read(jobId);
+    });
+    expect(await engine.steer(id, "추가")).toEqual({ delivery: "queued" });
+    expect(sent).toBe(true);
+  }, 10_000);
+});
+
+describe("a cancel that arrives while the watcher is working", () => {
+  it("stops before the next approval answer", async () => {
+    const w = await world();
+    const f = await watcher(w);
+    await w.store.addAnswer(f.id, allow);
+    await w.store.addAnswer(f.id, { ...allow, requestId: "req-00000002" });
+    f.answer.mockImplementation(async () => {
+      await w.store.addCancel(f.id);
+      return true;
+    });
+    const instance = f.make();
+    instance.start();
+    await vi.waitFor(() => expect(f.onCancel).toHaveBeenCalled());
+    await severalPolls();
+    await instance.stop();
+    expect(f.answer.mock.calls.map(([value]) => value.requestId)).toEqual(["req-1a2b3c4d"]);
+    expect(f.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops before the first instruction when it came with an answer", async () => {
+    const w = await world();
+    const f = await watcher(w);
+    await w.store.addAnswer(f.id, allow);
+    await w.store.addPrompt(f.id, "지시");
+    f.answer.mockImplementation(async () => {
+      await w.store.addCancel(f.id);
+      return true;
+    });
+    const instance = f.make();
+    instance.setSteer(f.steer);
+    instance.start();
+    await vi.waitFor(() => expect(f.onCancel).toHaveBeenCalled());
+    await severalPolls();
+    await instance.stop();
+    expect(f.steer).not.toHaveBeenCalled();
+  });
+
+  it("stops before the next instruction", async () => {
+    const w = await world();
+    const f = await watcher(w);
+    await w.store.addPrompt(f.id, "하나");
+    await w.store.addPrompt(f.id, "둘");
+    f.steer.mockImplementation(async () => {
+      await w.store.addCancel(f.id);
+      return true;
+    });
+    const instance = f.make();
+    instance.setSteer(f.steer);
+    instance.start();
+    await vi.waitFor(() => expect(f.onCancel).toHaveBeenCalled());
+    await severalPolls();
+    await instance.stop();
+    expect(texts(f.steer.mock.calls.map(([value]) => value))).toEqual(["하나"]);
   });
 });

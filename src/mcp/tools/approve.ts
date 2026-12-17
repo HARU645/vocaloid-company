@@ -3,9 +3,10 @@ import { realpath } from "node:fs/promises";
 import * as z from "zod";
 import { sensitiveReason } from "../../approval/sensitive-folders.js";
 import { assertDirectory } from "../../engine/cwd.js";
-import type { Grants } from "../../engine/types.js";
+import type { AnswerOutcome, Grants } from "../../engine/types.js";
 import { parseDomains } from "../../network/domains.js";
 import { approvalView, sensitiveRequestReason } from "../approvals.js";
+import { APPROVAL_RULES, WAIT_AFTER_ANSWER } from "../instructions.js";
 import { run, ToolError } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
@@ -48,8 +49,10 @@ export const registerApproveTools: RegisterTools = (server, { engine }) => {
     "approve",
     {
       title: "승인 요청에 답하거나 폴더·도메인 열기",
-      description:
-        "Codex가 승인을 기다리면 request_id와 decision으로 한 건씩 답한다. 응답의 approvals는 아직 남은 요청이다. 1시간 안에 답하지 않으면 자동으로 거절된다. 허용한 명령은 샌드박스 밖에서 모든 폴더와 인터넷에 접근할 수 있다. 명령 전체와 실행 폴더를 읽고 안내문의 다섯 가지에 해당하면 하루에게 먼저 묻는다. 웹 페이지를 읽는 명령은 거절한다. 패키지 설치는 지휘자가 판단한다.\n끝난 작업에서 막힌 일을 이으려면 별도로 folders나 domains를 넣는다. 권한은 같은 작업을 잇는 동안 유지된다. grants는 지금까지 연 권한 전체다. 도메인은 claude와 gemini에만 열 수 있다. claude는 도메인을 여는 순간부터 셸을 쓸 수 없다. 같은 job_id로 wait를 부른다.",
+      description: `Codex가 승인을 기다리면 request_id와 decision으로 한 건씩 답한다. 1시간 안에 답하지 않으면 자동으로 거절된다. 허용한 명령은 샌드박스 밖에서 모든 폴더와 인터넷에 접근할 수 있다. 명령 전체와 실행 폴더를 확인한다. 웹 페이지를 읽는 명령은 거절한다.
+${APPROVAL_RULES}
+응답의 applied가 true면 이번 답이 적용됐다. decision은 실제 결정이며 확인할 수 없으면 null이다. approvals는 아직 남은 요청이다.
+끝난 작업에서 막힌 일을 이으려면 별도로 folders나 domains를 넣는다. 권한은 같은 작업을 잇는 동안 유지된다. grants는 지금까지 연 권한 전체다. 도메인은 claude와 gemini에만 열 수 있다. claude는 도메인을 여는 순간부터 셸을 쓸 수 없다. 같은 job_id로 wait를 부른다.`,
       inputSchema: z.object(approveShape),
     },
     async ({ job_id, request_id, decision, folders, domains, text, confirmed_by_user }) =>
@@ -85,12 +88,20 @@ export const registerApproveTools: RegisterTools = (server, { engine }) => {
             const reason = await sensitiveRequestReason(request);
             if (reason !== null) requireConfirmation(reason);
           }
-          const { state, approvals } = await engine.answer(job_id, {
+          const outcome = await engine.answer(job_id, {
             requestId: request_id,
             decision,
             reason: text ?? null,
           });
-          return { job_id, request_id, decision, state, approvals: approvals.map(approvalView) };
+          return {
+            job_id,
+            request_id,
+            applied: outcome.applied,
+            decision: outcome.decision,
+            state: outcome.state,
+            approvals: outcome.approvals.map(approvalView),
+            message: answerMessage(outcome, request_id),
+          };
         }
         const grants: Grants = { folders: [], domains: parseDomains(domains).domains };
         for (const { path, access } of folders ?? []) {
@@ -114,6 +125,18 @@ export const registerApproveTools: RegisterTools = (server, { engine }) => {
       }),
   );
 };
+
+function answerMessage(outcome: AnswerOutcome, requestId: string): string {
+  if (outcome.applied) return WAIT_AFTER_ANSWER;
+  if (outcome.decision !== null) {
+    return `이번 답이 적용되기 전에 요청이 이미 ${outcome.decision === "allow" ? "허용" : "거절"}됐다. ${WAIT_AFTER_ANSWER}`;
+  }
+  const pending = outcome.approvals.some((request) => request.id === requestId);
+  const reason = pending
+    ? "요청이 아직 대기 중이라 이번 답의 적용을 확인하지 못했다."
+    : "이번 답은 적용되지 않았고 실제 결정은 확인할 수 없다.";
+  return `${reason} ${WAIT_AFTER_ANSWER}`;
+}
 
 function requireConfirmation(reason: string): never {
   throw new ToolError(

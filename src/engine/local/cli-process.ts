@@ -43,37 +43,52 @@ export const launchCli: LaunchCli = ({ exe, args, cwd, env }) =>
     detached: process.platform !== "win32",
   });
 
+export function killTreeWarning(pid: number | undefined): string {
+  return `[프로세스를 끄지 못했습니다. 작업 관리자에서 확인하세요: PID ${pid ?? "알 수 없음"}]`;
+}
+
 /**
- * launchCli로 띄운 프로세스와 그 자식을 모두 끄고, 끝난 것을 확인한 뒤 돌아온다(최대 5초). 던지지 않는다.
+ * launchCli로 띄운 프로세스와 그 자식을 모두 끄고, 종료를 확인했는지 돌려준다(최대 5초). 던지지 않는다.
  * 부모가 먼저 죽으면 자식을 찾을 수 없으므로 CLI가 살아 있을 때 부른다(실측).
  */
-export async function killTree(child: CliProcess): Promise<void> {
+export async function killTree(child: CliProcess): Promise<boolean> {
   const { pid } = child;
-  if (!pid || child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise<void>((resolve) => {
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  if (!pid || ended()) return true;
+  return new Promise<boolean>((resolve) => {
     function finish() {
       clearTimeout(timer);
       child.off("exit", finish);
-      resolve();
+      resolve(ended());
     }
+    const deadline = Date.now() + 5000;
     const timer = setTimeout(finish, 5000);
     child.once("exit", finish);
-    try {
-      if (process.platform === "win32") {
-        const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-        execFile(
-          taskkill,
-          ["/PID", String(pid), "/T", "/F"],
-          { windowsHide: true, timeout: 5000 },
-          (error) => {
-            if (error) finish();
-          },
-        );
-      } else {
+    if (process.platform === "win32") {
+      const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+      const attempt = (retry: boolean) => {
+        const remaining = deadline - Date.now();
+        if (ended() || remaining <= 0) return;
+        try {
+          execFile(
+            taskkill,
+            ["/PID", String(pid), "/T", "/F"],
+            { windowsHide: true, timeout: retry ? Math.ceil(remaining / 2) : remaining },
+            (error) => {
+              if (error && retry) attempt(false);
+            },
+          );
+        } catch {
+          if (retry) attempt(false);
+        }
+      };
+      attempt(true);
+    } else {
+      try {
         process.kill(-pid, "SIGKILL");
+      } catch {
+        // 신호를 보내는 사이 끝났을 수 있어 exit까지 기다린다.
       }
-    } catch {
-      finish();
     }
   });
 }

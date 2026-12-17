@@ -1,19 +1,24 @@
 // 연결할 때 지휘자가 읽는 안내문. 앞 512자에 두 흐름과 승인 기준을 담는다.
 export const FLOW =
-  "roles로 역할을 고르고 assign으로 일을 맡긴 뒤 wait로 기다린다. 서로 다른 일은 assign_many로 맡긴다. 같은 리뷰는 assign_same으로 맡기고 gather로 모은다.";
+  "roles로 역할을 고르고 assign으로 맡긴 뒤 wait로 기다린다. 같은 리뷰는 assign_same으로 맡기고 gather로 모은다.";
 
-export const SERVER_INSTRUCTIONS = `하루의 Windows PC에서 파일과 코드를 다루는 일을 일꾼에게 맡긴다. ${FLOW}
-needs_attention에 승인 요청이 있으면 명령 전체나 파일 변경을 확인한다. approve에 job_id, request_id, decision(allow 또는 deny)을 넣어 한 건씩 답한다. 웹 페이지를 읽는 명령은 거절한다.
-승인은 지휘자가 판단한다. 다음 다섯 가지는 하루에게 먼저 묻는다.
+export const APPROVAL_RULES = `승인은 지휘자가 판단한다. 다음 다섯 가지는 하루에게 먼저 묻는다.
 1. 복구할 수 없는 삭제·덮어쓰기와 강제 push
 2. 배포·공개·메일·메시지·댓글처럼 남이 보게 되는 일
 3. 결제·유료 API·가입·로그인 정보 변경
 4. 비밀번호·키·개인 문서 접근(읽기 포함)
 5. 관리자 권한·레지스트리·자동 실행·보안 설정·프로그램 설치와 삭제 등 PC 설정 변경
+지휘자가 판단할 수 있는 설치는 작업 폴더 안의 프로젝트 의존성뿐이다. winget이나 npm i -g 같은 PC 전체 설치는 5번에 해당한다.`;
 
-여러 모델이 함께 할 일이나 오래 걸리는 일에도 쓴다. PC가 필요 없는 짧은 일은 직접 처리한다. 작업 폴더(cwd)의 절대 경로를 모르면 하루에게 묻는다. 일꾼은 이 대화를 볼 수 없으므로 prompt에 필요한 맥락을 모두 적는다. roles나 assign 계열의 응답에 notices가 있으면 하루에게 한 번 전하고 계속 진행한다.
+export const WAIT_AFTER_ANSWER = "승인 요청에 답한 뒤에는 같은 job_id로 다시 wait를 부른다.";
 
-웹을 읽으려면 network.domains에 필요한 도메인만 넣는다. Claude는 도메인을 열면 셸을 쓸 수 없다. 웹 조사와 명령 실행을 나누거나 샌드박스에서 둘 다 쓸 수 있는 Gemini(린)에게 맡긴다. Codex에는 도메인을 열 수 없다.
+export const SERVER_INSTRUCTIONS = `하루의 Windows PC에서 파일과 코드를 다루는 일을 일꾼에게 맡긴다. ${FLOW}
+needs_attention의 요청은 approve에 job_id, request_id, decision(allow 또는 deny)을 넣어 한 건씩 답한다.
+${APPROVAL_RULES}
+
+서로 다른 일은 assign_many로 한꺼번에 맡긴다. 여러 모델이 함께 할 일이나 오래 걸리는 일에도 쓴다. PC가 필요 없는 짧은 일은 직접 처리한다. 작업 폴더(cwd)의 절대 경로를 모르면 하루에게 묻는다. 일꾼은 이 대화를 볼 수 없으므로 prompt에 필요한 맥락을 모두 적는다. roles나 assign 계열의 응답에 notices가 있으면 하루에게 한 번 전하고 계속 진행한다.
+
+승인 전에 명령 전체나 파일 변경을 확인한다. 웹 페이지를 읽는 명령은 거절한다. 웹을 읽으려면 network.domains에 필요한 도메인만 넣는다. Claude는 도메인을 열면 셸을 쓸 수 없다. 웹 조사와 명령 실행을 나누거나 샌드박스에서 둘 다 쓸 수 있는 Gemini(린)에게 맡긴다. Codex에는 도메인을 열 수 없다.
 
 still_running이 남으면 wait에는 남은 ID만, gather에는 처음 받은 job_ids 전체를 넣어 다시 부른다. refusals나 답변에 막힌 일이 나오면 필요한 범위만 approve로 열어 잇는다. 하루가 진행 상황을 물으면 status로 확인해 짧게 알린다. 일이 남은 채 대화를 마치면 다음 대화에서 쓸 작업 ID를 남긴다.
 

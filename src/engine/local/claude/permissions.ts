@@ -1,11 +1,12 @@
 // Claude의 도구 호출을 허용할지 정한다. 규칙은 judgeTool 하나에 두고 훅과 콜백이 함께 쓴다.
 // 콜백만 쓰면 내장 허용 사이트와 settings의 허용 규칙이 빠져나간다(실측).
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { CanUseTool, HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
 import { sensitiveReason } from "../../../approval/sensitive-folders.js";
-import { isInside, realTarget } from "../../../paths.js";
+import { isInside } from "../../../paths.js";
 import type { Grants, Refusal } from "../../types.js";
+import { absolute, checkedTarget, globFolders, physicalParent } from "./file-paths.js";
 
 export interface PermissionScope {
   /** 실제 경로 */
@@ -21,6 +22,7 @@ export interface PermissionScope {
 
 export interface ToolCall {
   /** 훅과 콜백이 주는 이름. 서브에이전트는 Task가 아니라 Agent로 온다(실측) */
+  cwd?: string;
   tool: string;
   input: Record<string, unknown>;
 }
@@ -39,25 +41,7 @@ function deny(refusal: Refusal, why: string): Extract<Verdict, { allow: false }>
   };
 }
 
-function absolute(path: string, scope: PermissionScope, base = scope.cwd): string {
-  if (!path || path.includes("\0")) throw new Error("잘못된 경로");
-  if (process.platform === "win32") {
-    path = path.replace(/^\/([a-z])(?:\/|$)/i, "$1:/");
-    // 장치 이름, 드라이브 상대 경로, ADS는 일반 파일과 같은 방식으로 비교할 수 없다.
-    if (
-      /^[\\/]{2}[?.][\\/]|^[a-z]:(?![\\/])/i.test(path) ||
-      path.replace(/^[a-z]:/i, "").includes(":") ||
-      path.split(/[\\/]/).some((part) => part !== "." && part !== ".." && /[. ]$/.test(part))
-    )
-      throw new Error("잘못된 Windows 경로");
-  }
-  if (path === "~" || path.startsWith("~/") || (sep === "\\" && path.startsWith("~\\"))) {
-    return resolve(scope.userHome ?? homedir(), `.${path.slice(1)}`);
-  }
-  return resolve(base, path);
-}
-
-function canRead(target: string, scope: PermissionScope): boolean {
+function canRead(target: string, scope: PermissionScope, source: string): boolean {
   const { configDir, conversationId, grants, userHome } = scope;
   if (isInside(configDir, target)) {
     const projects = join(configDir, "projects");
@@ -69,16 +53,25 @@ function canRead(target: string, scope: PermissionScope): boolean {
       (sep === "\\" ? id.toLowerCase() === conversationId.toLowerCase() : id === conversationId)
     );
   }
-  return !grants.domains.length && sensitiveReason(target, userHome) === null;
+  return (
+    !grants.domains.length &&
+    sensitiveReason(target, userHome) === null &&
+    (source === target || sensitiveReason(source, userHome) === null)
+  );
 }
 
-function checkTarget(kind: "read" | "write", target: string, scope: PermissionScope): Verdict {
+function checkTarget(
+  kind: "read" | "write",
+  target: string,
+  scope: PermissionScope,
+  source = target,
+): Verdict {
   const inside =
     isInside(scope.cwd, target) ||
     scope.grants.folders.some(
       (f) => (kind === "read" || f.access === "write") && isInside(f.path, target),
     );
-  if (inside || (kind === "read" && canRead(target, scope))) return { allow: true };
+  if (inside || (kind === "read" && canRead(target, scope, source))) return { allow: true };
   return deny(
     { kind, target },
     kind === "read" ? "읽기 권한이 없는 경로라" : "쓰기 권한이 없는 경로라",
@@ -90,73 +83,54 @@ function pathOf({ tool, input }: ToolCall): unknown {
   return tool === "NotebookEdit" ? input.notebook_path : input.file_path;
 }
 
-// POSIX에서는 링크를 지난 뒤의 ..가 resolve로 먼저 줄인 경로와 다를 수 있다.
-// CLI가 정규화한 경로와 운영체제가 직접 따라가는 경로를 모두 검사한다.
-async function physicalParent(
-  path: string,
-  scope: PermissionScope,
-  base: string,
-): Promise<string | null> {
-  if (sep !== "/" || !path.split("/").includes("..")) return null;
-  const parts = path.split("/");
-  let current = isAbsolute(path) ? "/" : base;
-  if (parts[0] === "~") {
-    current = scope.userHome ?? homedir();
-    parts.shift();
-  }
-  for (const part of parts) {
-    if (part === "..") current = dirname(await realTarget(current));
-    else current = join(current, part);
-  }
-  return realTarget(current);
-}
-
 async function judgeFile(call: ToolCall, scope: PermissionScope): Promise<Verdict> {
   const kind = writes.has(call.tool) ? "write" : "read";
   const path = pathOf(call);
   if (typeof path !== "string") return deny({ kind, target: call.tool }, "경로가 올바르지 않아");
-  const physical = await physicalParent(path, scope, scope.cwd);
+  const cwd = call.cwd ?? scope.cwd;
+  const base = absolute(path, scope, cwd);
+  const folders: string[] = [];
+  if (call.tool === "Glob") {
+    const pattern = call.input.pattern;
+    if (typeof pattern !== "string" || !pattern)
+      return deny({ kind, target: base }, "검색 패턴이 올바르지 않아");
+    folders.push(...globFolders(pattern));
+  }
+  // UNC가 섞인 갈래도 파일 시스템을 읽기 전에 전부 검사한다.
+  const searches = folders.map((folder) => ({ folder, path: absolute(folder, scope, base) }));
+  const physical = await physicalParent(path, scope, cwd);
   if (physical) {
-    const checked = checkTarget(kind, physical, scope);
+    const checked = checkTarget(kind, physical, scope, base);
     if (!checked.allow) return checked;
   }
-  const base = absolute(path, scope);
-  const target = await realTarget(base);
-  const verdict = checkTarget(kind, target, scope);
-  if (!verdict.allow || call.tool !== "Glob") return verdict;
-
-  const pattern = call.input.pattern;
-  if (typeof pattern !== "string" || !pattern)
-    return deny({ kind, target }, "검색 패턴이 올바르지 않아");
-  const wildcard = pattern.search(/[*?[{(]/);
-  const prefix = wildcard < 0 ? pattern : pattern.slice(0, wildcard);
-  if (wildcard >= 0 && /(?:^|[\\/{,])\.\.(?:$|[\\/},])/.test(pattern.slice(wildcard))) {
-    return deny({ kind, target }, "와일드카드 뒤의 상위 폴더를 확인할 수 없어");
+  const target = await checkedTarget(base, scope);
+  const verdict = checkTarget(kind, target, scope, base);
+  if (!verdict.allow) return verdict;
+  for (const search of searches) {
+    const candidates = new Set([search.path]);
+    const physical = await physicalParent(search.folder, scope, target);
+    if (physical) candidates.add(physical);
+    if (!isAbsolute(search.folder) && target !== base)
+      candidates.add(absolute(search.folder, scope, target));
+    for (const candidate of candidates) {
+      const checked = checkTarget("read", await checkedTarget(candidate, scope), scope, candidate);
+      if (!checked.allow) return checked;
+    }
   }
-  const folder =
-    wildcard < 0 || prefix.endsWith(sep) || prefix.endsWith("/") ? prefix : dirname(prefix);
-  if (!folder || folder === ".") return verdict;
-  const physicalFolder = await physicalParent(folder, scope, target);
-  if (physicalFolder) {
-    const verdict = checkTarget("read", physicalFolder, scope);
-    if (!verdict.allow) return verdict;
-  }
-  const search = absolute(folder, scope, base);
-  const checked = checkTarget("read", await realTarget(search), scope);
-  if (!checked.allow || isAbsolute(folder) || target === base) return checked;
-  return checkTarget("read", await realTarget(absolute(folder, scope, target)), scope);
+  return verdict;
 }
 
 function web(input: ToolCall["input"], scope: PermissionScope): Verdict {
   const url = typeof input.url === "string" ? URL.parse(input.url) : null;
+  const hostname = url?.hostname.replace(/\.$/, "");
   if (
     url &&
     ["http:", "https:"].includes(url.protocol) &&
-    scope.grants.domains.some((domain) => domain.toLowerCase() === url.hostname)
+    scope.grants.domains.some((domain) => domain.toLowerCase() === hostname)
   )
     return { allow: true };
   return deny(
-    { kind: "network", target: url?.hostname || "WebFetch" },
+    { kind: "network", target: hostname || "WebFetch" },
     "허용된 도메인의 HTTP 또는 HTTPS 주소가 아니라",
   );
 }
@@ -189,7 +163,10 @@ async function protectedTarget(call: ToolCall, scope: PermissionScope): Promise<
   if (writes.has(tool)) {
     const path = pathOf(call);
     if (typeof path === "string")
-      return { kind: "write", target: await realTarget(absolute(path, scope)) };
+      return {
+        kind: "write",
+        target: await checkedTarget(absolute(path, scope, call.cwd ?? scope.cwd), scope),
+      };
   }
   return toolRefusal(call);
 }
@@ -200,6 +177,7 @@ export function permissionHandlers(
   onRefusal: (refusal: Refusal) => void,
 ): { hooks: NonNullable<Options["hooks"]>; canUseTool: CanUseTool } {
   const seen = new Set<string>();
+  const workingDirs = new Map<string, string>();
   function record(refusal: Refusal) {
     const key = JSON.stringify([refusal.kind, refusal.target]);
     if (!seen.has(key)) {
@@ -207,10 +185,16 @@ export function permissionHandlers(
       onRefusal(refusal);
     }
   }
-  const preToolUse: HookCallback = async (event) => {
+  const preToolUse: HookCallback = async (event, toolUseID) => {
     if (event.hook_event_name !== "PreToolUse") return {};
     const tool = event.tool_name;
-    const verdict = await judgeTool({ tool, input: event.tool_input as ToolCall["input"] }, scope);
+    const id = event.tool_use_id ?? toolUseID;
+    const cwd = event.cwd ?? scope.cwd;
+    if (id && cwd !== scope.cwd) workingDirs.set(id, cwd);
+    const verdict = await judgeTool(
+      { tool, cwd, input: event.tool_input as ToolCall["input"] },
+      scope,
+    );
     if (!verdict.allow) {
       record(verdict.refusal);
       return {
@@ -229,8 +213,8 @@ export function permissionHandlers(
   };
   return {
     hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
-    canUseTool: async (tool, input) => {
-      const call = { tool, input };
+    canUseTool: async (tool, input, context) => {
+      const call = { tool, input, cwd: workingDirs.get(context.toolUseID) ?? scope.cwd };
       const verdict = await judgeTool(call, scope);
       if (verdict.allow && reads.has(tool)) return { behavior: "allow" };
       if (!verdict.allow) {

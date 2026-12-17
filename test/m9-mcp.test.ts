@@ -34,6 +34,16 @@ const view = (approval: PendingApproval) => ({
   expires_at: approval.expiresAt,
 });
 
+/** 응답에서 지휘자에게 하는 말. 칸 이름은 정해지지 않아 식별자 칸을 뺀 글자를 모은다 */
+function sentences(data: Record<string, unknown> | undefined): string {
+  const known = new Set(["job_id", "request_id", "decision", "state", "applied", "approvals"]);
+  return Object.entries(data ?? {})
+    .filter(([key]) => !known.has(key))
+    .flatMap(([, value]) => [value].flat())
+    .filter((value) => typeof value === "string")
+    .join("\n");
+}
+
 const FINDINGS = "```findings\n[]\n```";
 // 로그인 정보와 상관없는 곳. 임시 폴더는 PC에 따라 민감 폴더 안일 수 있다.
 const plainFile = join(parse(process.cwd()).root, "vc-m9-project", "a.txt");
@@ -106,18 +116,24 @@ describe("approve with a request", () => {
   });
 
   it("answers one request and returns the ones still waiting", async () => {
-    expect(
-      await f.call("approve", { job_id, request_id: "req-aaaaaaaa", decision: "allow" }),
-    ).toEqual({
+    const response = await f.call("approve", {
+      job_id,
+      request_id: "req-aaaaaaaa",
+      decision: "allow",
+    });
+    expect(response).toMatchObject({
       isError: false,
       data: {
         job_id,
         request_id: "req-aaaaaaaa",
+        applied: true,
         decision: "allow",
         state: "needs_permission",
-        approvals: [view(other)],
       },
     });
+    expect(response.data?.approvals).toEqual([view(other)]);
+    // 답한 뒤에는 같은 job_id로 다시 wait를 부르라고 알려야 한다.
+    expect(sentences(response.data)).toContain("wait");
     expect(f.engine.answerCalls).toEqual([
       { jobId: job_id, answer: { requestId: "req-aaaaaaaa", decision: "allow", reason: null } },
     ]);
@@ -220,6 +236,33 @@ describe("approve with a request", () => {
   });
 });
 
+describe("approve when the answer was not the one used", () => {
+  async function answered(outcome: { applied: boolean; decision: "allow" | "deny" | null }) {
+    const f = await tools();
+    const job_id = await f.start();
+    f.engine.ask(job_id, [pendingApproval()]);
+    vi.spyOn(f.engine, "answer").mockResolvedValue({
+      ...outcome,
+      state: "running",
+      approvals: [],
+    });
+    return f.call("approve", { job_id, request_id: "req-1a2b3c4d", decision: "deny" });
+  }
+
+  it.each(["allow", null] as const)(
+    "reports applied false with the real decision %s and says what happened",
+    async (decision) => {
+      const response = await answered({ applied: false, decision });
+      expect(response.isError).toBe(false);
+      expect(response.data).toMatchObject({ applied: false, decision });
+      const applied = await answered({ applied: true, decision: "deny" });
+      const told = sentences(response.data);
+      expect(told).toMatch(/[가-힣]/);
+      expect(told).not.toBe(sentences(applied.data));
+    },
+  );
+});
+
 describe("approvals shown by wait, gather and status", () => {
   const approval = pendingApproval();
 
@@ -304,7 +347,10 @@ describe("approval from the tools to the worker", () => {
     const request_id = attention[0]?.approvals[0]?.request_id;
     expect(
       await second("approve", { job_id, request_id, decision: "deny", text: "설치 금지" }),
-    ).toMatchObject({ isError: false, data: { job_id, request_id, approvals: [] } });
+    ).toMatchObject({
+      isError: false,
+      data: { job_id, request_id, applied: true, decision: "deny", approvals: [] },
+    });
     await w.finished();
     expect(decisions).toEqual([{ decision: "deny", reason: "설치 금지" }]);
     expect((await first("wait", { job_ids: [job_id] })).data?.finished).toMatchObject([
@@ -356,6 +402,25 @@ describe("tool text", () => {
     for (const text of [SERVER_INSTRUCTIONS, NETWORK_OUTPUT, JSON.stringify(list)]) {
       expect(text).not.toMatch(/paseo/i);
     }
+  });
+
+  it("writes the five things to ask Haru first into the approve description", async () => {
+    const { tools: list } = await (await client()).listTools();
+    const description = list.find(({ name }) => name === "approve")?.description ?? "";
+    // 안내문과 같은 상수를 쓰므로 안내문의 다섯 줄이 그대로 들어 있다.
+    const five = [...SERVER_INSTRUCTIONS.matchAll(/^[1-5]\. (.+)$/gm)].map(([, line]) => line);
+    expect(five).toHaveLength(5);
+    expect(five[4]).toContain("관리자 권한");
+    for (const line of five) expect(description).toContain(line);
+    expect(description).toContain("winget");
+    expect(description).toContain("npm i -g");
+  });
+
+  it("says to call wait again after answering a request", async () => {
+    const { tools: list } = await (await client()).listTools();
+    const description = list.find(({ name }) => name === "wait")?.description ?? "";
+    expect(description).toContain("approve");
+    expect(description).toMatch(/같은 (job_id|ID|작업 ID)/);
   });
 
   it("describes approve as answering requests, not only for gemini", async () => {

@@ -51,11 +51,12 @@ function threadResponse(params) {
   };
 }
 
-function spawnGrandchild() {
+function spawnGrandchild(holdStdout) {
   // Windows에서 detached가 아니면 부모가 죽을 때 저절로 꺼져, 트리를 끄는지 볼 수 없다.
   // Windows가 아니면 같은 프로세스 그룹에 있어야 그룹 종료가 닿는다.
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-    stdio: "ignore",
+    // stdout을 물려주면 부모가 죽어도 상대의 'close'가 오지 않는다.
+    stdio: ["ignore", holdStdout ? "inherit" : "ignore", "ignore"],
     detached: process.platform === "win32",
     windowsHide: true,
   });
@@ -65,8 +66,12 @@ function spawnGrandchild() {
 
 async function play(steps) {
   for (const step of steps) {
-    if (step.spawn) spawnGrandchild();
-    else if (step.request) send({ id: step.id, method: step.request, params: step.params });
+    if (step.spawn) spawnGrandchild(step.spawn === "hold");
+    else if (step.stderr) {
+      // 상대가 stderr를 읽지 않으면 여기서 더 나아가지 못한다.
+      const text = `${"x".repeat(step.stderr)}\n${step.tail ?? ""}\n`;
+      await new Promise((resolve) => process.stderr.write(text, resolve));
+    } else if (step.request) send({ id: step.id, method: step.request, params: step.params });
     else if (step.notify) notify(step.notify, step.params);
     else if (step.answered) await until(() => answered >= step.answered);
     else if (step.steered) await until(() => steers >= step.steered);

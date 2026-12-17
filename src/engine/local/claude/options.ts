@@ -37,7 +37,10 @@ export function buildOptions(input: OptionsInput): Options {
     strictMcpConfig: true,
     mcpServers: {},
     settingsDelivery: "initialize",
-    settings: { autoMemoryEnabled: false, ...(open ? { disableAllHooks: true } : {}) },
+    settings: {
+      autoMemoryEnabled: false,
+      ...(open ? { disableAllHooks: true, disableSkillShellExecution: true } : {}),
+    },
     tools: open
       ? ["Task", ...files, "WebFetch"]
       : ["Task", "TaskStop", "Bash", "PowerShell", ...files, "Skill"],

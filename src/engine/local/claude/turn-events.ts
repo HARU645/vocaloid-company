@@ -2,14 +2,11 @@
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Progress } from "../../types.js";
 
-/** 백그라운드 작업이 끝난 직후 claude가 모델을 다시 부르는지 기다리는 시간. 실측은 7ms였다 */
-export const FOLLOW_UP_MS = 3000;
-/** 넘긴 지시가 새 턴으로 시작되는지 기다리는 시간. 실측은 4ms였다 */
-export const UNCONFIRMED_MS = 10_000;
-/** 답변 뒤에 남은 셸을 기다리는 상한. 개발 서버처럼 끝나지 않는 명령이 일을 붙잡지 않게 한다 */
-export const BACKGROUND_SHELL_MS = 10 * 60_000;
+import { TurnTiming } from "./turn-timing.js";
 
-export type ClaudeResult = { ok: true; text: string } | { ok: false; error: string };
+export { BACKGROUND_SHELL_MS, FOLLOW_UP_MS, UNCONFIRMED_MS } from "./turn-timing.js";
+
+export type ClaudeResult = { ok: true; text: string } | { ok: false; error: string; text?: string };
 
 export class TurnEvents {
   conversationId: string | null = null;
@@ -18,10 +15,7 @@ export class TurnEvents {
 
   private main: ClaudeResult | null = null;
   private readonly followUps: string[] = [];
-  private running = false;
-  private lastResultAt = 0;
-  private tasks: string[] = [];
-  private justFinished = false;
+  private readonly timing = new TurnTiming();
   private assistantError = "";
   private readonly pending = new Map<string, "sent" | "tool_result" | "inferred">();
   private hasUuids = false;
@@ -34,26 +28,25 @@ export class TurnEvents {
 
   accept(message: SDKMessage): void {
     const now = this.now();
+    this.timing.accept(message, Date.parse(now));
     this.progress = { ...this.progress, lastActivityAt: now };
     if (message.type === "assistant" || message.type === "result") {
-      if (message.user_message_uuids) {
+      const uuids =
+        message.user_message_uuids ??
+        (message.user_message_uuid ? [message.user_message_uuid] : undefined);
+      if (uuids) {
         this.hasUuids = true;
-        for (const uuid of message.user_message_uuids) this.pending.delete(uuid);
+        for (const uuid of uuids) this.pending.delete(uuid);
       }
     }
     switch (message.type) {
       case "system":
         if (message.subtype === "init") {
           this.conversationId = message.session_id;
-          this.running = true;
-        } else if (message.subtype === "background_tasks_changed") {
-          if (this.tasks.length && !message.tasks.length) this.justFinished = true;
-          this.tasks = message.tasks.map((task) => task.task_type);
         }
         break;
       case "assistant":
         if (message.parent_tool_use_id === null) {
-          this.running = true;
           this.assistantError = message.error ?? "";
           for (const [uuid, state] of this.pending) {
             if (state === "tool_result") this.pending.set(uuid, "inferred");
@@ -76,6 +69,14 @@ export class TurnEvents {
           "structuredPatch" in result
         )
           this.edited.add(result.filePath);
+        if (
+          result &&
+          typeof result === "object" &&
+          "notebook_path" in result &&
+          typeof result.notebook_path === "string" &&
+          !("error" in result && result.error)
+        )
+          this.edited.add(result.notebook_path);
         const content = message.message?.content;
         if (
           message.parent_tool_use_id === null &&
@@ -89,12 +90,9 @@ export class TurnEvents {
         break;
       }
       case "result": {
-        this.running = false;
-        this.lastResultAt = Date.parse(now);
-        this.justFinished = false;
         const result = readResult(message, this.assistantError);
         this.assistantError = "";
-        if (!message.origin) {
+        if (message.origin?.kind !== "task-notification") {
           this.main = result;
           this.followUps.length = 0;
         } else if (this.main) {
@@ -106,15 +104,17 @@ export class TurnEvents {
   }
 
   quietMs(): number | null {
-    if (!this.main || this.running || this.tasks.includes("local_agent")) return null;
-    if (this.tasks.length)
-      return Math.max(0, this.lastResultAt + BACKGROUND_SHELL_MS - Date.parse(this.now()));
-    if (this.unconfirmed().length) return UNCONFIRMED_MS;
-    return this.justFinished ? FOLLOW_UP_MS : 0;
+    if (!this.main) return null;
+    return this.timing.quietMs(Date.parse(this.now()), this.unconfirmed().length > 0);
   }
 
-  get expiredShells(): number {
-    return this.tasks.length && this.quietMs() === 0 ? this.tasks.length : 0;
+  waitMs(): number | null {
+    if (!this.main || this.timing.running) return null;
+    return this.quietMs() ?? this.timing.idleMs(Date.parse(this.now()));
+  }
+
+  get expired(): string | null {
+    return this.main ? this.timing.expired(Date.parse(this.now())) : null;
   }
 
   unconfirmed(): string[] {
@@ -124,14 +124,20 @@ export class TurnEvents {
       .map(([uuid]) => uuid);
   }
 
-  finish(failure: string): ClaudeResult {
+  finish(failure: string, stopped = true): ClaudeResult {
     if (!this.main) return failed(failure || "Claude가 답변 없이 종료되었습니다");
     if (!this.main.ok) return this.main;
     const parts = [this.main.text];
     if (this.followUps.length)
       parts.push(`[백그라운드 작업이 끝난 뒤]\n${this.followUps.join("\n\n")}`);
-    if (this.expiredShells)
-      parts.push(`[끝나지 않은 백그라운드 명령 ${this.expiredShells}개를 껐습니다]`);
+    if (this.timing.running)
+      return {
+        ok: false,
+        text: parts.join("\n\n"),
+        error: `새 턴의 답변을 받기 전에 Claude가 종료되었습니다. ${failure || "작업 상태를 확인하고 이어서 지시하세요."}`,
+      };
+    const notice = stopped ? this.expired : null;
+    if (notice) parts.push(notice);
     return { ok: true, text: parts.join("\n\n") };
   }
 }

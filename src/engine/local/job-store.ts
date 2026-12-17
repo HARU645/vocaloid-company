@@ -31,6 +31,13 @@ export interface JobRecord {
   grants: Grants;
 }
 
+export interface ApprovalRecord {
+  id: string;
+  decision: ApprovalAnswer["decision"];
+  /** 처리한 답의 inbox 파일 이름. 시한 만료면 null */
+  by: string | null;
+}
+
 export interface JobStateFile {
   state: "running" | "done" | "failed" | "cancelled";
   conversationId: string | null;
@@ -43,6 +50,9 @@ export interface JobStateFile {
   edited?: string[];
   /** 답을 기다리는 승인 요청. state는 running으로 두고, 밖에 보이는 needs_permission은 LocalEngine이 정한다. M9 이전 작업에는 없다 */
   approvals?: PendingApproval[];
+  decisions?: ApprovalRecord[];
+  /** 드라이버가 도는 중에 받았다고 확인한 지시 이름 */
+  delivered?: string[];
   /**
    * 마지막 턴이 가져간 inbox 파일 이름. done으로 옮기기 전에 죽어도 새 지시로 다시 읽지 않게 남긴다.
    * 도는 중 지시는 CLI에 넘기기 전에 먼저 여기 적는다.
@@ -104,7 +114,7 @@ export class JobStore {
 
   async readState(jobId: string): Promise<JobStateFile | null> {
     const state = await readJson<JobStateFile>(join(this.dir(jobId), "state.json"));
-    return state && { approvals: [], uncertain: [], ...state };
+    return state && { approvals: [], uncertain: [], decisions: [], delivered: [], ...state };
   }
 
   writeState(jobId: string, state: JobStateFile): Promise<void> {
@@ -206,8 +216,8 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 /** 임시 이름으로 쓰고 이름을 바꿔 넣는다. 읽는 쪽이 반쯤 쓴 파일을 보지 않는다. */
 export async function writeWhole(path: string, content: string): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temp, content);
   try {
+    await retry(() => writeFile(temp, content));
     await retry(() => rename(temp, path));
   } catch (error) {
     await rm(temp, { force: true });
