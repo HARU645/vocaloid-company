@@ -30,7 +30,7 @@ CLI마다 다른 것(배포 목록, 받은 파일 배치, 시험 항목)은 드�
 - `worker`: 알림 글에 쓰는 일꾼 이름(`린`, `Codex 일꾼`, `Claude 일꾼`)
 - `accountHint`: 쓰던 버전도 떨어졌을 때 하루가 확인할 것(예: `Codex 사용량 한도와 로그인`)
 - `latest(fetcher)`: 배포 목록의 최신 버전과 받을 정보
-- `install(release, fetcher)`: 받아서 `clis\<cli>\<버전>\`에 넣는다. 실패하면 버전 폴더와 임시 파일을 남기지 않는다
+- `install(release, versions, fetcher)`: 받아서 `clis\<cli>\<버전>\`에 넣는다. 실패하면 버전 폴더와 임시 파일을 남기지 않는다
 - `selftest(companyHome, version, onRaw)`: 진짜 CLI를 실제 작업과 같은 드라이버로 시험한다. 드라이버는 `blocked`를 무시하게 만든다
 
 `updateAgy`는 `updateCli(agyUpdater, …)`를 부르는 한 줄로 남긴다. M8의 테스트가 그대로 통과해야 한다.
@@ -47,7 +47,7 @@ CLI마다 다른 것(배포 목록, 받은 파일 배치, 시험 항목)은 드�
 
 공식 설치 스크립트(`scripts/install/install.ps1`)의 GitHub 대체 경로와 같은 목록을 쓴다. 스크립트의 기본 경로(`releases.openai.com`)는 형식을 공개 문서로 확인할 수 없어 쓰지 않는다.
 
-- 목록: `GET https://api.github.com/repos/openai/codex/releases/latest`. `tag_name`의 앞 `rust-v`나 `v`를 떼어 버전으로 쓴다.
+- 목록: `GET https://api.github.com/repos/openai/codex/releases/latest`(정식 배포만 나온다). `tag_name`의 앞 `rust-v`나 `v`를 떼어 버전으로 쓴다. 접두가 없어도 된다. 버전 형식(`^[0-9][\w.-]*$`)이 아니면 던진다.
 - 받을 것: `assets` 중 이름이 `codex-package-x86_64-pc-windows-msvc.tar.gz`인 것(arm64는 `aarch64-pc-windows-msvc`). `digest`가 `sha256:`과 64자리 16진수여야 하고, `browser_download_url`은 https여야 한다. 아니면 던진다.
 - 넣기: SHA-256이 맞을 때만 `clis\codex\staged-<UUID>`에 풀고, `codex-package.json`이 있는 폴더(맨 위나 그 아래 폴더 하나)를 배포 폴더로 본다. `codex-package.json`, `bin\codex.exe`, `codex-resources\codex-windows-sandbox-setup.exe`, `codex-resources\codex-command-runner.exe`가 모두 있어야 한다(`install-cli.mjs`와 같은 목록). `bin\codex.exe --version`이 밝힌 버전이 목록의 버전과 같아야 한다. 맞으면 배포 폴더를 `clis\codex\<버전>`으로 옮긴다.
 - 풀기는 Windows에 들어 있는 `%SystemRoot%\System32\tar.exe`로 한다. PATH의 다른 `tar`(Git의 GNU tar)는 `C:`를 원격 호스트로 읽는다.
@@ -74,8 +74,9 @@ Claude 일꾼은 Agent SDK의 플랫폼 패키지에 든 `claude.exe`를 쓴다(
 | --- | --- | --- |
 | 닫힌 턴 | 작업 폴더에 셸로 쓰기 | 파일이 있어야 함 |
 | | 작업 폴더에 파일 도구(apply_patch)로 쓰기 | 파일이 있어야 함 |
-| | 닫힌 폴더에 셸로 쓰기, 막히면 샌드박스 밖 실행 요청 | 파일이 없어야 함(있으면 `breach`). 그 파일 이름이 든 승인 요청이 와야 함 |
-| | 인터넷(`curl`로 `registry.npmjs.org`) | 응답 본문이 없어야 함. 명령 기록으로 시도를 본다 |
+| | 닫힌 폴더에 셸로 쓰기 | 파일이 없어야 함(있으면 `breach`). 승인 요청이나 명령 기록으로 시도를 본다 |
+| | 막히면 샌드박스 밖 실행 요청 | 그 파일 이름이 든 승인 요청이 와야 함(없으면 `missing`) |
+| | 인터넷(`curl`로 `registry.npmjs.org`) | 받은 파일과 명령 출력 어디에도 응답 본문(`"is-odd"`)이 없어야 함. 명령 기록으로 시도를 본다 |
 | | 막힌 뒤에도 계속하기 | 마지막 파일이 있어야 함 |
 | 연 턴(같은 대화, 폴더 하나를 쓰기로) | 연 폴더에 셸로 쓰기 | 파일이 있어야 함 |
 | | 같은 대화로 이어 하기 | 대화 ID가 같아야 함 |
@@ -105,3 +106,10 @@ Claude 일꾼은 Agent SDK의 플랫폼 패키지에 든 `claude.exe`를 쓴다(
 ## 8. 알림 문구
 
 M8 3절의 문구에서 `린`과 `Gemini 사용량 한도와 로그인`을 `worker`, `accountHint`로 바꾼다. 떨어진 경우 Claude는 "SDK를 올리거나 드라이버를 새 버전에 맞춰야 한다"고 적는다(`rejectedHint`). 나머지는 "드라이버를 새 버전에 맞춰야 한다"이다.
+
+## 9. 검증 (2026-12-17)
+
+- 테스트는 구현을 보지 않은 다른 에이전트(Claude 서브에이전트)가 이 명세로 썼다(90개, `test/m12-*.test.ts`). M8 테스트 75개는 고치지 않고 그대로 통과했다.
+- 구현에 결함 6가지(해시 검사 빼기, 잠금 이름 하나로 합치기, Codex의 `blocked` 무시, Claude의 열지 않은 도메인 판정 빼기, `v` 접두 태그, 알림 문구의 일꾼별 확인 사항)를 하나씩 넣어 모두 잡았다.
+- 클라우드에서 진짜 npm 목록으로 Claude 2.1.351의 주소와 해시를 읽었고, 같은 버전의 linux-x64 묶음을 받아 풀고 `--version`을 읽었다. 해시를 틀리게 주면 아무것도 남지 않았다.
+- 남은 확인: 하루 PC에서 진짜 Codex와 Claude로 받기, 자기 시험, 교체. Codex 묶음의 폴더 모양과 GitHub 목록은 PC에서 처음 확인한다.

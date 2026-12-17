@@ -48,7 +48,9 @@ export async function downloadVerified(
     });
     await pipeline(Readable.fromWeb(response.body as ReadableStream), tap, createWriteStream(file));
     if (hash.digest("hex") !== digest.hex.toLowerCase()) {
-      throw new Error(`받은 ${label}의 ${digest.algorithm === "sha256" ? "SHA-256" : "SHA-512"}이 배포 목록과 다릅니다`);
+      throw new Error(
+        `받은 ${label}의 ${digest.algorithm === "sha256" ? "SHA-256" : "SHA-512"}이 배포 목록과 다릅니다`,
+      );
     }
   } catch (error) {
     await rm(file, { force: true });
