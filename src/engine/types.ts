@@ -139,7 +139,29 @@ export type SteerDelivery = "applied" | "queued";
 /** 권한 모드 검사 결과. 일을 시작하지 않고 start와 같은 기준으로 판정한다. */
 export type ModeCheck = { ok: true; mode: string } | { ok: false; reason: string };
 
+export interface TokenUsage {
+  /** 캐시에서 읽지 않은 입력 */
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** 사고 토큰을 포함한 출력 */
+  output: number;
+}
+
+export interface UsageQuery {
+  since: Date;
+  /** 지정하면 since와 관계없이 이 일들만 센다 */
+  jobIds?: string[];
+}
+
+export interface UsageReport {
+  since: string;
+  groups: { provider: string; model: string | null; jobs: number; usage: TokenUsage }[];
+  unknown: string[];
+}
+
 export interface Engine {
+  usage(query: UsageQuery): Promise<UsageReport>;
   start(input: StartJobInput): Promise<{ jobId: string }>;
   /** 공급자와 권한 모드를 start가 받아 줄지 미리 본다. mode를 생략하면 기본으로 골라질 모드를 돌려준다. */
   checkMode(provider: string, mode?: string): Promise<ModeCheck>;

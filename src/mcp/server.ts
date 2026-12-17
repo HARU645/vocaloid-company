@@ -13,6 +13,7 @@ import type { ToolContext } from "./tools/context.js";
 import { registerGitTools } from "./tools/git.js";
 import { registerJobTools } from "./tools/job.js";
 import { registerRoleTools } from "./tools/roles.js";
+import { registerUsageTools } from "./tools/usage.js";
 import { registerWaitTools } from "./tools/wait.js";
 import { DEFAULT_WAIT_POLL_MS, realClock, resolveWaitMaxSeconds, type WaitClock } from "./wait.js";
 
@@ -22,7 +23,7 @@ export const SERVER_VERSION = "0.9.0";
 export interface ServerOptions {
   /** 역할 파일 폴더. 생략하면 VOCALOID_ROLES_DIR, 그것도 없으면 홈 폴더의 .vocaloid-company/roles */
   rolesDir?: string;
-  /** wait 한 번의 상한(초). 생략하면 VOCALOID_WAIT_MAX_SECONDS, 그것도 없으면 45 */
+  /** 지정하면 모든 앱의 wait와 gather에 같은 상한(초)을 쓴다 */
   waitMaxSeconds?: number;
   waitPollMs?: number;
   /** 테스트에서 시간을 가짜로 흘리기 위한 자리 */
@@ -38,7 +39,8 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
   const context: ToolContext = {
     engine,
     rolesDir: options.rolesDir ?? resolveRolesDir(),
-    waitMaxSeconds: options.waitMaxSeconds ?? resolveWaitMaxSeconds(),
+    waitMaxSeconds: resolveWaitMaxSeconds(),
+    waitMaxOverride: options.waitMaxSeconds,
     waitPollMs: options.waitPollMs ?? DEFAULT_WAIT_POLL_MS,
     clock: options.clock ?? realClock,
     git: createGitRunner({
@@ -56,6 +58,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     registerRoleTools,
     registerAssignTools,
     registerWaitTools,
+    registerUsageTools,
     registerJobTools,
     registerApproveTools,
     registerGitTools,

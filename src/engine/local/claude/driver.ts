@@ -1,12 +1,13 @@
 // Claude 드라이버. 전용 claude를 Agent SDK로 턴마다 새로 띄운다.
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Grants, ModeCheck } from "../../types.js";
+import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
 import { type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
 import { type QueryFn, runSession } from "./session.js";
+import { readUsage } from "./usage.js";
 
 export const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_MODE = "acceptEdits";
@@ -15,6 +16,10 @@ export const CLAUDE_CLI: CliSpec = { name: "claude", exe: "claude.exe" };
 export const MIN_CLAUDE_VERSION = "2.1.327";
 
 export class ClaudeDriver implements WorkerDriver {
+  usageReader(): (line: string) => TokenUsage | null {
+    return (line) => readUsage(line);
+  }
+
   readonly provider = CLAUDE_PROVIDER;
   readonly liveSteer = true;
   protected readonly versions: CliVersions;

@@ -60,6 +60,7 @@ beforeEach(async () => {
   driver = {
     provider: "gemini",
     liveSteer: false,
+    usageReader: () => () => null,
     check: async () => ({ ok: true, version: "1.5.0" }),
     checkMode: () => ({ ok: true, mode: "sandbox" }),
     checkWorkspace: async () => null,

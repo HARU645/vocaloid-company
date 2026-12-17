@@ -1,11 +1,12 @@
 // Codex 드라이버. 전용 codex의 app-server를 턴마다 새로 띄운다.
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Grants, ModeCheck } from "../../types.js";
+import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
 import { type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
+import { createUsageReader } from "./protocol.js";
 import { runSession } from "./session.js";
 
 export const CODEX_PROVIDER = "codex";
@@ -14,6 +15,10 @@ export const CODEX_MODE = "auto";
 export const CODEX_CLI: CliSpec = { name: "codex", exe: "bin/codex.exe" };
 
 export class CodexDriver implements WorkerDriver {
+  usageReader(): (line: string) => TokenUsage | null {
+    return createUsageReader();
+  }
+
   readonly provider = CODEX_PROVIDER;
   readonly liveSteer = true;
   protected readonly versions: CliVersions;

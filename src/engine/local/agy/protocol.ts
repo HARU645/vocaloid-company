@@ -1,7 +1,33 @@
 // agy에 넘기는 설정과 인수, agy 출력의 해석. 프로세스를 띄우지 않는 순수 함수만 둔다.
-import type { Grants, Progress, Refusal } from "../../types.js";
+import * as z from "zod";
+import type { Grants, Progress, Refusal, TokenUsage } from "../../types.js";
+import { parseEvent } from "../driver.js";
 import { AGENT_NAME } from "./worker-home.js";
 import { CONFIG_DIRS } from "./workspace.js";
+
+const count = z.int().nonnegative();
+const usageEvent = z.object({
+  event: z.literal("step_update"),
+  step_update: z.object({
+    usage: z.object({
+      input_tokens: count,
+      cache_read_tokens: count.default(0),
+      output_tokens: count,
+    }),
+  }),
+});
+
+export function readUsage(line: string): TokenUsage | null {
+  const event = usageEvent.safeParse(parseEvent(line)).data;
+  if (!event) return null;
+  const u = event.step_update.usage;
+  return {
+    input: u.input_tokens,
+    cacheRead: u.cache_read_tokens,
+    cacheWrite: 0,
+    output: u.output_tokens,
+  };
+}
 
 export const DEFAULT_MODEL = "gemini-4-neon-high";
 const LEVEL = /-(low|medium|high|xhigh)$/;

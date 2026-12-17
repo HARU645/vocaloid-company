@@ -41,6 +41,7 @@ describe("MCP tools", () => {
       "roles",
       "status",
       "steer",
+      "usage",
       "wait",
     ]);
     expect(byName.get("status")?.annotations?.readOnlyHint).toBe(true);

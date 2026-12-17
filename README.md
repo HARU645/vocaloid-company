@@ -111,7 +111,7 @@ claude mcp add vocaloid-company -- node D:/haru/claude_code_project/vocaloid-com
 codex mcp add vocaloid-company -- "C:/Program Files/nodejs/node.exe" D:/haru/claude_code_project/vocaloid-company/dist/main.js
 ```
 
-앱의 **Settings → MCP servers → Add server → STDIO**에서 같은 명령을 넣어도 된다. 입력창에 `/mcp`를 치면 연결된 서버가 보인다. 도구 호출 제한은 기본 60초이고 `wait`와 `gather`는 최대 45초라 그대로 쓴다.
+앱의 **Settings → MCP servers → Add server → STDIO**에서 같은 명령을 넣어도 된다. 입력창에 `/mcp`를 치면 연결된 서버가 보인다. 도구 호출 제한은 기본 60초이고 Codex에서 부른 `wait`와 `gather`는 최대 45초라 그대로 쓴다.
 
 **웹과 폰**은 [웹과 폰에서 쓰기](#웹과-폰에서-쓰기-cloudflare-access--tunnel)를 따른다.
 
@@ -197,14 +197,14 @@ Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 
 
 ## 도구
 
-도구는 열세 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다. 승인 요청이 오거나 일이 막히면 `approve`로 처리하고 다시 `wait`를 부른다. 일이 끝나면 `changes` → `commit`이다.
+도구는 열네 개다. 지휘자는 `roles` → `assign` 또는 `assign_many` → `wait`(남은 ID로 반복) → 필요하면 `result` 순서로 쓴다. 같은 리뷰를 여러 명에게 맡길 때는 `assign_same` → `gather`(`still_running`이 빌 때까지 반복)를 쓴다. 승인 요청이 오거나 일이 막히면 `approve`로 처리하고 다시 `wait`를 부른다. 일이 끝나면 `changes` → `commit`이다.
 
 | 도구 | 하는 일 |
 | --- | --- |
 | `roles` | 역할 목록과 지휘용 메모(`when_to_use`), 잘못된 역할 파일과 이유, 읽은 폴더 |
 | `assign` | 일꾼 하나에게 일을 맡기고 바로 작업 ID를 돌려준다. `role`과 `provider` 중 하나만 넣는다. `network.domains`로 열 도메인을 정한다 |
 | `assign_many` | 서로 다른 일 1~10개를 동시에 맡긴다. 한 항목이 실패해도 나머지는 시작한다 |
-| `wait` | 맡긴 일 중 하나라도 끝나거나 승인을 요청하면 돌아온다. 한 번에 최대 45초 |
+| `wait` | 맡긴 일 중 하나라도 끝나거나 승인을 요청하면 돌아온다. 한 번에 최대 200초(Claude 앱) 또는 45초(그 밖) |
 | `assign_same` | 같은 지시를 일꾼 2~5명에게 맡긴다. 지시 끝에 지적 목록 형식(```findings JSON 블록)을 붙인다 |
 | `gather` | 맡긴 일이 전부 끝날 때까지 기다린 뒤 지적을 같은 위치(같은 파일, 3줄 이내)끼리 묶어 몇 명이 짚었는지와 함께 돌려준다. 형식을 어긴 답변은 원문으로 따로 준다 |
 | `status` | 상태(running, needs_permission, done, failed, cancelled), 기다리는 승인 요청(`approvals`), 진행 상황, 거절된 요청(`refusals`), 열어 준 권한(`grants`, `network`) |
@@ -212,6 +212,7 @@ Access 애플리케이션을 먼저 만들고 터널을 나중에 연결한다. 
 | `steer` | 진행 중인 일에 지시를 덧붙이거나 끝난 일을 같은 대화로 잇는다 |
 | `cancel` | 진행 중인 일을 중단하고 실제 상태를 돌려준다 |
 | `approve` | 승인 요청 하나에 답한다. 또는 끝난 작업에 폴더나 도메인을 열어 주고 같은 대화로 잇는다 |
+| `usage` | 공급자와 모델별로 일꾼이 쓴 토큰 수. 최근 몇 시간(`hours`, 기본 24) 또는 작업 ID로 센다. 구독 한도의 남은 양은 아니다 |
 | `changes` | 작업 폴더에서 마지막 커밋과 달라진 파일, diff, `snapshot`을 돌려준다 |
 | `commit` | `changes`로 본 파일 중 고른 것만 커밋하고, `push: true`면 지금 브랜치를 올린다 |
 
@@ -365,13 +366,13 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 
 역할 파일에는 인터넷 칸이 없다. 인터넷은 작업마다 지휘자가 `network`로 정한다.
 
-역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할은 13개다.
+역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할은 14개다.
 
 | 묶음 | 역할 |
 | --- | --- |
 | 설계 | architect |
 | 파악 | investigator, analyst |
-| 만들기 | engineer, engineer-light(간단한 작업), engineer-online(인터넷이 필요한 작업), troubleshooter, tester |
+| 만들기 | engineer, engineer-light(간단한 작업), engineer-online(인터넷이 필요한 작업), troubleshooter, tester(Gemini), tester-gpt(대신) |
 | 검증 | reviewer-gpt, reviewer-claude, reviewer-gemini(기본 리뷰는 셋을 함께), reviewer-deep(큰 변경에 추가), auditor |
 
 큰 작업은 architect가 틀 코드와 설계 메모를 남기고, engineer와 tester가 그것을 보고 동시에 일하고, 리뷰 역할과 auditor가 확인하는 순서로 맡긴다.
@@ -382,7 +383,7 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 | --- | --- |
 | `VOCALOID_ROLES_DIR` | 역할 폴더를 바꾼다 |
 | `VOCALOID_HOME` | 작업 기록, 전용 CLI, 일꾼 설정을 두는 폴더. 기본 `%USERPROFILE%\.vocaloid-company` |
-| `VOCALOID_WAIT_MAX_SECONDS` | `wait` 한 번의 상한(초). 기본 45 |
+| `VOCALOID_WAIT_MAX_SECONDS` | Claude 앱이 아닌 곳에서 부른 `wait`·`gather` 한 번의 상한(초). 기본 45. Claude 앱(이름에 claude나 anthropic이 든 클라이언트)은 200초 |
 
 ## 개발
 

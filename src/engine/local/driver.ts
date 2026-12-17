@@ -1,5 +1,12 @@
 // CLI 드라이버 인터페이스. CLI마다 다른 내용은 드라이버 폴더 하나에만 둔다.
-import type { ApprovalRequest, Grants, ModeCheck, Progress, Refusal } from "../types.js";
+import type {
+  ApprovalRequest,
+  Grants,
+  ModeCheck,
+  Progress,
+  Refusal,
+  TokenUsage,
+} from "../types.js";
 import type { JobRecord } from "./job-store.js";
 
 /** aborted는 중단 때문에 답을 기다리지 않게 된 것이다. 일꾼에게 거절로 전하지 않고 턴을 끝낸다 */
@@ -30,7 +37,7 @@ export interface TurnInput {
   onProgress(progress: Progress): void;
   /** 대화 ID를 알게 되면 바로 부른다. 도중에 멈춘 일도 같은 대화로 잇기 위해서다 */
   onConversation(conversationId: string): void;
-  /** CLI 출력 원문 한 줄. 문제를 볼 때만 쓴다 */
+  /** 사용량 집계와 오류 확인에 쓰는 CLI 출력 원문 한 줄 */
   onRaw(line: string): void;
   /** 지휘자에게 묻고 답을 기다린다. 동시에 여러 번 불러도 된다. 시한과 기록은 실행기가 맡는다. 던지지 않는다 */
   requestApproval(request: ApprovalRequest): Promise<ApprovalDecision>;
@@ -51,7 +58,17 @@ export interface TurnOutcome {
   unconfirmed?: string[];
 }
 
+export function parseEvent(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
 export interface WorkerDriver {
+  /** 작업 기록마다 새로 만들어 첫 줄부터 읽는다. 깨졌거나 사용량이 없는 줄은 null */
+  usageReader(): (line: string) => TokenUsage | null;
   readonly provider: string;
   /** 도는 턴에 지시를 넣을 수 있는지 */
   readonly liveSteer: boolean;

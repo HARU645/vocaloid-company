@@ -11,6 +11,8 @@ import {
   type ModeCheck,
   type PendingApproval,
   type StartJobInput,
+  type UsageQuery,
+  type UsageReport,
 } from "../src/engine/types.js";
 
 interface FakeJob {
@@ -24,6 +26,10 @@ interface FakeJob {
 
 /** 테스트용 엔진. finish(), fail(), setState()로 일의 상태를 바꾼다. */
 export class FakeEngine implements Engine {
+  async usage({ since }: UsageQuery): Promise<UsageReport> {
+    return { since: since.toISOString(), groups: [], unknown: [] };
+  }
+
   readonly jobs = new Map<string, FakeJob>();
   readonly grantCalls: { jobId: string; grants: Grants; text: string }[] = [];
   readonly answerCalls: { jobId: string; answer: ApprovalAnswer }[] = [];

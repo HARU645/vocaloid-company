@@ -69,6 +69,7 @@ export function fakeDriver(liveSteer = false) {
   return {
     provider: "gemini",
     liveSteer,
+    usageReader: () => () => null,
     check: async () => ({ ok: true as const, version: "1.5.0" }),
     checkMode: () => ({ ok: true as const, mode: "sandbox" }),
     checkWorkspace: async () => null,

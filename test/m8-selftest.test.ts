@@ -217,6 +217,7 @@ function run(fault?: Fault) {
   const driver: WorkerDriver = {
     provider: "gemini",
     liveSteer: false,
+    usageReader: () => () => null,
     check: async () => ({ ok: true, version }),
     checkMode: () => ({ ok: true, mode: "sandbox" }),
     checkWorkspace: async () => null,

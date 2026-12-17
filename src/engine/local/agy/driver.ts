@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { isInside } from "../../../paths.js";
-import type { Grants, ModeCheck } from "../../types.js";
+import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { workerEnv } from "../cli-process.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { homeOverlapReason, movedReason, ownCode, unsafeWriteReason } from "../folders.js";
@@ -19,6 +19,7 @@ import {
   parseEdits,
   parseRefusals,
   promptLine,
+  readUsage,
   resolveModel,
 } from "./protocol.js";
 import { AgyVersions, type CurrentVersion } from "./versions.js";
@@ -30,6 +31,10 @@ export const GEMINI_PROVIDER = "gemini";
 export const SANDBOX_MODE = "sandbox";
 
 export class AgyDriver implements WorkerDriver {
+  usageReader(): (line: string) => TokenUsage | null {
+    return (line) => readUsage(line);
+  }
+
   readonly provider = GEMINI_PROVIDER;
   readonly liveSteer = false;
   private readonly store: JobStore;

@@ -2,6 +2,56 @@
 // 전체 형식은 `codex app-server generate-ts`로 볼 수 있다. 모르는 칸이 늘어도 깨지지 않게 선택 칸으로 둔다.
 
 import { z } from "zod";
+import type { TokenUsage } from "../../types.js";
+import { parseEvent } from "../driver.js";
+
+const count = z.int().nonnegative();
+const usageEvent = z.object({
+  method: z.literal("thread/tokenUsage/updated"),
+  params: z.object({
+    threadId: z.string().min(1),
+    tokenUsage: z.object({
+      total: z.object({
+        inputTokens: count,
+        cachedInputTokens: count.default(0),
+        cacheWriteInputTokens: count.default(0),
+        outputTokens: count,
+      }),
+    }),
+  }),
+});
+
+export function createUsageReader(): (line: string) => TokenUsage | null {
+  // 재개와 중단 때 같은 누계가 다시 온다. 스레드마다 마지막으로 본 값만 기억한다.
+  const previous = new Map<string, TokenUsage>();
+  return (line) => {
+    const event = usageEvent.safeParse(parseEvent(line)).data;
+    if (!event) return null;
+    const {
+      threadId,
+      tokenUsage: { total },
+    } = event.params;
+    if (total.cachedInputTokens > total.inputTokens) return null;
+    const current = {
+      input: total.inputTokens - total.cachedInputTokens,
+      cacheRead: total.cachedInputTokens,
+      cacheWrite: total.cacheWriteInputTokens,
+      output: total.outputTokens,
+    };
+    const before = previous.get(threadId);
+    previous.set(threadId, current);
+    if (!before) return current;
+    const delta = {
+      input: current.input - before.input,
+      cacheRead: current.cacheRead - before.cacheRead,
+      cacheWrite: current.cacheWrite - before.cacheWrite,
+      output: current.output - before.output,
+    };
+    const changes = Object.values(delta);
+    if (changes.some((value) => value < 0)) return current;
+    return changes.every((value) => value === 0) ? null : delta;
+  };
+}
 
 export const rpcMessage = z.object({
   id: z.union([z.number(), z.string()]).optional(),
