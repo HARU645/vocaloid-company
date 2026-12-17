@@ -24,7 +24,7 @@
 
 - 키: 환경 변수 `GEMINI_API_KEY`. 없으면 `<VOCALOID_HOME>\gemini-api-key.txt`의 첫 줄(앞뒤 공백 제거). 둘 다 없으면 `check()`가 키를 두는 방법을 담은 이유로 실패한다. 키는 `x-goog-api-key` 헤더로만 보내고, 주소, 오류 메시지, 이벤트 기록에 남기지 않는다. 일꾼 CLI에는 `GEMINI_*` 환경 변수가 넘어가지 않는다(`INHERITED_ENV`).
 - 요청: `POST https://generativelanguage.googleapis.com/v1beta/interactions`, 본문은 `model`, `input`(글 하나와 영상 여럿), `background: true`, `store: true`, 있으면 `previous_interaction_id`, `system_instruction`, `generation_config`.
-- 영상 항목: `{"type":"video","uri":"https://www.youtube.com/watch?v=ID","processing":"agentic"}`. agentic은 필요한 구간만 골라 봐서 긴 영상의 토큰을 아낀다(문서 기준 최대 88%). 실제 호출에서 유튜브 주소와 agentic이 함께 거절되면 이 값을 바꾸고 결정에 남긴다.
+- 영상 항목: `{"type":"video","uri":"https://www.youtube.com/watch?v=ID","processing":"static"}`. 1초마다 한 장면과 소리를 모두 넣는다. 처음에는 agentic이었으나 실측에서 영상을 보지 않고 답해 바꿨다(`docs/decisions.md` M11). 실측에서 149초 영상이 13,567토큰(초당 약 90)이었으므로 1M 문맥 모델로 약 3시간까지 다룬다.
 - 대화 잇기: 받은 `id`를 `conversationId`로 남긴다(`onConversation`). 다음 턴은 `previous_interaction_id`로 잇는다. 서버가 영상 맥락을 들고 있으므로 영상을 다시 보내지 않는다.
 - 기다리기: `GET .../interactions/{id}`를 5초마다 부른다. `status`가 `in_progress`가 아니면 멈춘다. 부를 때마다 `onProgress`로 활동 시각을 남긴다(`lastTool: "gemini-api"`).
 - 중단: `signal`이 끊기면 `POST .../interactions/{id}/cancel`을 한 번 보내고(실패는 무시) `cancelled`로 끝낸다.

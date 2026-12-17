@@ -29,8 +29,8 @@ export function buildBody(request: CreateRequest): Record<string, unknown> {
     model: request.model,
     input: [
       { type: "text", text: request.prompt },
-      // agentic은 필요한 구간만 골라 봐서 긴 영상의 토큰을 아낀다.
-      ...request.videos.map((uri) => ({ type: "video", uri, processing: "agentic" })),
+      // agentic은 긴 영상의 화면을 보지 않고 답한 적이 있어(실측) 영상 전체를 1초마다 넣는 static을 쓴다.
+      ...request.videos.map((uri) => ({ type: "video", uri, processing: "static" })),
     ],
     background: true,
     store: true,

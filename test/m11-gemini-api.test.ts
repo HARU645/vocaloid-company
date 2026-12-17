@@ -374,8 +374,8 @@ describe("GeminiApiDriver.runTurn: 만드는 요청", () => {
     expect(body?.store).toBe(true);
     expect(inputText(body)).toContain("두 영상을 비교해 줘");
     expect(inputVideos(body)).toEqual([
-      { type: "video", uri: watch("AAAAAAAAAAA"), processing: "agentic" },
-      { type: "video", uri: watch("BBBBBBBBBBB"), processing: "agentic" },
+      { type: "video", uri: watch("AAAAAAAAAAA"), processing: "static" },
+      { type: "video", uri: watch("BBBBBBBBBBB"), processing: "static" },
     ]);
     expect(body).not.toHaveProperty("previous_interaction_id");
     expect(body).not.toHaveProperty("system_instruction");

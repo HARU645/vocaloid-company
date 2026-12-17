@@ -159,7 +159,7 @@ export class GeminiApiDriver implements WorkerDriver {
       return end(
         "failed",
         null,
-        `Gemini API 작업이 ${interaction.status ?? "알 수 없는 상태"}로 끝났습니다.${said ? ` API 메시지: ${said}` : ""} steer로 다시 시키거나 질문을 줄여 맡기세요.`,
+        `Gemini API 작업이 ${interaction.status ?? "알 수 없는 상태"}로 끝났습니다.${said ? ` API 메시지: ${said}` : ""} 영상 주소가 맞고 공개 영상인지 확인한 뒤 steer로 다시 시키세요.`,
       );
     const text = outputText(interaction);
     if (text === "")
