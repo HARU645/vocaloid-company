@@ -51,16 +51,16 @@
 
 | 공급자 | 줄 | 값 |
 | --- | --- | --- |
-| gemini(agy) | `{"event":"result","result":{"usage":{...}}}` | 턴 하나의 `input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens`. `total = input + output`이다. 캐시 읽기는 input에 들어 있지 않다 |
-| codex | `{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{...},"last":{...}}}}` | `last`가 모델 호출 한 번의 증가분이다(앞 `total` + `last` = 다음 `total` 확인). `inputTokens`는 `cachedInputTokens`를 포함한다. `cacheWriteInputTokens`는 cacheWrite, `outputTokens`는 output(`reasoningOutputTokens` 포함으로 본다) |
+| gemini(agy) | `{"event":"step_update","step_update":{...,"usage":{...}}}` | 모델 호출 한 번의 `input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens`. 이 줄들만 더한다. `result.usage`는 대화의 누계라 쓰지 않는다(리뷰에서 발견, 이 PC의 린 기록 33건에서 step 합의 누적이 result와 같았다). `total = input + output`이다. 캐시 읽기는 input에 들어 있지 않다 |
+| codex | `{"method":"thread/tokenUsage/updated","params":{"threadId":...,"tokenUsage":{"total":{...},"last":{...}}}}` | `total`은 대화(thread)의 누계다. app-server는 `thread/resume` 직후와 중단된 턴에서 직전 알림을 그대로 다시 보낸다(리뷰에서 발견, 2턴 이상인 일 11건 모두). 그래서 `last`를 더하지 않고, 같은 threadId의 앞 `total`과의 차이를 센다. 차이가 0이면 null, 앞 값보다 작으면(새 대화) 그 `total`을 그대로 센다. `inputTokens`는 `cachedInputTokens`를 포함한다. `cacheWriteInputTokens`는 cacheWrite, `outputTokens`는 output(`reasoningOutputTokens` 포함으로 본다) |
 | claude | `{"type":"result",...,"modelUsage":{...},"model_usage_since_last_result":{"<모델>":{...}}}` | `modelUsage`는 세션 누계다(결과가 여러 번인 기록 15건에서 확인). 증가분은 `model_usage_since_last_result`이고, 모델별 `inputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`, `outputTokens`를 모두 더한다. `inputTokens`는 캐시 읽기를 포함하지 않는다. 최상위 `usage`는 주 모델 하나의 값이라 쓰지 않는다 |
 
 시험용 기록은 `test/fixtures/m10-usage/{agy,codex,claude}.jsonl`에 있다. 실제 기록에서 사용량 줄을 골라 긴 문자열만 "(생략)"으로 바꿨다. 각 파일 끝에 JSON이 아닌 줄이 하나 있다.
 
 | 파일 | 사용량이 든 줄 | 합계(input / cacheRead / cacheWrite / output) |
 | --- | --- | --- |
-| agy.jsonl | result 2줄 | engineer와 tester가 파일에서 직접 계산한다 |
-| codex.jsonl | tokenUsage 2줄 | `last`만 더한다. `inputTokens - cachedInputTokens`가 input이다 |
+| agy.jsonl | step_update의 usage 24줄, result 2줄 | step의 usage만 더한다. 합계는 둘째 result의 값과 같다 |
+| codex.jsonl | tokenUsage 4줄(앞 3줄은 같은 total) | 합계는 마지막 `total`과 같다. `inputTokens - cachedInputTokens`가 input이다 |
 | claude.jsonl | result 4줄 | `model_usage_since_last_result`만 더한다 |
 
 ### 동작
@@ -77,11 +77,12 @@
   }
   ```
   공급자마다 캐시를 세는 방식이 달라 합계를 서로 견줄 때 주의한다. 형식을 맞추는 일은 드라이버가 한다.
-- 드라이버는 CLI 출력 한 줄을 받아 그 줄이 뜻하는 사용량 증가분을 돌려주는 함수를 낸다. 사용량이 없는 줄은 `null`이다. 깨진 줄에서 던지지 않는다.
+- 드라이버는 작업 기록 하나를 처음부터 읽을 해석기를 새로 만들어 준다. 해석기는 줄을 차례로 받아 그 줄이 뜻하는 사용량 증가분을 돌려준다. 앞 줄을 기억해야 하는 CLI(codex)가 있어 상태를 가진다. 사용량이 없는 줄은 `null`이다. 깨진 줄에서 던지지 않는다.
   ```ts
   // WorkerDriver에 더한다
-  usageFromLine(line: string): TokenUsage | null;
+  usageReader(): (line: string) => TokenUsage | null;
   ```
+  줄 해석 코드는 각 드라이버 폴더의 출력 해석 파일(agy·codex는 `protocol.ts`, claude는 `turn-events.ts` 또는 새 파일)에 두고, `driver.ts`는 부르기만 한다.
 - 엔진 인터페이스에 집계를 더한다.
   ```ts
   // Engine에 더한다
@@ -109,8 +110,8 @@
 
 ## 완료 기준
 
-- 테스트: 상한 규칙(클라이언트 이름별, 요청값과의 최소, `ServerOptions` 우선), 세 드라이버의 `usageFromLine`(실제 기록에서 뽑은 줄), 엔진 집계(since, job_ids, unknown), `usage` 도구 입력 검증.
-- 이 PC의 실제 기록으로 `usage`를 돌려 린 31건의 합계가 따로 센 값(입력 1,390,819, 출력 446,171, 캐시 읽기 12,771,771, 2026-12-17 06:00 UTC 기준)과 맞는다.
+- 테스트: 상한 규칙(클라이언트 이름별, 요청값과의 최소, `ServerOptions` 우선), 세 드라이버의 `usageReader`(실제 기록에서 뽑은 줄), 엔진 집계(since, job_ids, unknown), `usage` 도구 입력 검증.
+- 이 PC의 실제 기록으로 `usage`를 돌려 린의 합계가 step 사용량을 따로 센 값과 맞는다.
 - 배포 뒤 claude.ai 연결에서 `wait`의 `timeout_seconds`가 200으로 나오고, ChatGPT에서는 45로 나온다. 하루의 서버 재시작이 필요하므로 병합 뒤에 확인한다.
 
 ## 하지 않는 것
@@ -123,5 +124,5 @@
 
 - 구현은 engineer(Codex gpt-6.3-astra), 테스트는 GPT(gpt-6.3-astra)와 Gemini(gemini-4-neon)가 명세만 보고 따로 썼다(`test/m10.gpt.test.ts` 56개, `test/m10.gemini.test.ts` 75개). 지휘자가 기존 테스트의 가짜 드라이버와 도구 목록을 맞췄다. `npm run check` 통과(1020개).
 - 결함 24개를 하나씩 넣어 두 테스트를 돌렸다. 둘 다 23개를 잡았다. 둘 다 놓친 것은 요청별 `_meta` 읽기를 뺀 것인데, SDK가 `getClientVersion()`을 요청마다 채워 동작이 같다.
-- 새 코드로 띄운 stdio 서버에 이름 `claude-code`로 붙으면 `wait`의 `timeout_seconds`가 200이었다. `usage`로 린 31건의 합계가 따로 센 값과 같았다(engineer 확인).
+- 새 코드로 띄운 stdio 서버에 이름 `claude-code`로 붙으면 `wait`의 `timeout_seconds`가 200이었다. 리뷰에서 agy `result`와 codex 알림의 중복 계산이 나와 `usageReader`로 고쳤다(아래).
 - 남은 확인: 배포 뒤 claude.ai와 ChatGPT에서의 `timeout_seconds`.
