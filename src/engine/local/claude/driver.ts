@@ -1,15 +1,13 @@
 // Claude 드라이버. 전용 claude를 Agent SDK로 턴마다 새로 띄운다.
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import * as z from "zod";
 import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
 import { type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
-import { parseEvent } from "../driver.js";
 import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
-import { emptyUsage } from "../usage.js";
 import { type QueryFn, runSession } from "./session.js";
+import { readUsage } from "./usage.js";
 
 export const CLAUDE_PROVIDER = "claude";
 export const CLAUDE_MODE = "acceptEdits";
@@ -17,34 +15,9 @@ export const CLAUDE_CLI: CliSpec = { name: "claude", exe: "claude.exe" };
 /** settingsDelivery를 쓸 수 있는 가장 낮은 버전(실측 기록) */
 export const MIN_CLAUDE_VERSION = "2.1.327";
 
-const count = z.int().nonnegative();
-const usageEvent = z.object({
-  type: z.literal("result"),
-  model_usage_since_last_result: z.record(
-    z.string(),
-    z.object({
-      inputTokens: count,
-      cacheReadInputTokens: count.default(0),
-      cacheCreationInputTokens: count.default(0),
-      outputTokens: count,
-    }),
-  ),
-});
-
 export class ClaudeDriver implements WorkerDriver {
-  usageFromLine(line: string): TokenUsage | null {
-    const event = usageEvent.safeParse(parseEvent(line)).data;
-    if (!event) return null;
-    const models = Object.values(event.model_usage_since_last_result);
-    if (!models.length) return null;
-    const total = emptyUsage();
-    for (const u of models) {
-      total.input += u.inputTokens;
-      total.cacheRead += u.cacheReadInputTokens;
-      total.cacheWrite += u.cacheCreationInputTokens;
-      total.output += u.outputTokens;
-    }
-    return total;
+  usageReader(): (line: string) => TokenUsage | null {
+    return (line) => readUsage(line);
   }
 
   readonly provider = CLAUDE_PROVIDER;

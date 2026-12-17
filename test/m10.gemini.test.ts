@@ -28,32 +28,58 @@ const FIXTURE_DIR = join(process.cwd(), "test", "fixtures", "m10-usage");
 
 // test/fixtures/m10-usage/{agy,codex,claude}.jsonl에서 직접 계산한 기대값.
 const AGY_LINE_USAGES: (TokenUsage | null)[] = [
-  null, // init
-  null, // step_update
-  { input: 54609, cacheRead: 314392, cacheWrite: 0, output: 6765 }, // result 1
-  null, // init
-  { input: 74676, cacheRead: 582010, cacheWrite: 0, output: 12514 }, // result 2
-  null, // 깨진 줄
+  null, // 1: init
+  { input: 4106, cacheRead: 0, cacheWrite: 0, output: 427 }, // 2: step 1
+  { input: 3751, cacheRead: 1663, cacheWrite: 0, output: 157 }, // 3: step 3
+  { input: 4198, cacheRead: 5412, cacheWrite: 0, output: 159 }, // 4: step 6
+  { input: 3645, cacheRead: 9608, cacheWrite: 0, output: 200 }, // 5: step 8
+  { input: 7985, cacheRead: 13251, cacheWrite: 0, output: 357 }, // 6: step 11
+  { input: 5663, cacheRead: 21234, cacheWrite: 0, output: 157 }, // 7: step 15
+  { input: 2959, cacheRead: 24848, cacheWrite: 0, output: 158 }, // 8: step 17
+  { input: 2897, cacheRead: 25758, cacheWrite: 0, output: 133 }, // 9: step 19
+  { input: 2431, cacheRead: 26606, cacheWrite: 0, output: 119 }, // 10: step 21
+  { input: 2190, cacheRead: 29035, cacheWrite: 0, output: 1549 }, // 11: step 23
+  { input: 3852, cacheRead: 29176, cacheWrite: 0, output: 323 }, // 12: step 26
+  { input: 2358, cacheRead: 31223, cacheWrite: 0, output: 599 }, // 13: step 29
+  { input: 2701, cacheRead: 31532, cacheWrite: 0, output: 212 }, // 14: step 31
+  { input: 2727, cacheRead: 32184, cacheWrite: 0, output: 753 }, // 15: step 33
+  { input: 3146, cacheRead: 32862, cacheWrite: 0, output: 1462 }, // 16: step 35
+  null, // 17: result 1 (대화 누계라 세지 않음)
+  null, // 18: init
+  { input: 2838, cacheRead: 34909, cacheWrite: 0, output: 325 }, // 19: step 38
+  { input: 2215, cacheRead: 36006, cacheWrite: 0, output: 293 }, // 20: step 40
+  { input: 2170, cacheRead: 36473, cacheWrite: 0, output: 259 }, // 21: step 43
+  { input: 2657, cacheRead: 36594, cacheWrite: 0, output: 2081 }, // 22: step 45
+  { input: 4334, cacheRead: 39249, cacheWrite: 0, output: 1062 }, // 23: step 48
+  { input: 3368, cacheRead: 41534, cacheWrite: 0, output: 92 }, // 24: step 50
+  { input: 2485, cacheRead: 42853, cacheWrite: 0, output: 1637 }, // 25: step 52
+  null, // 26: result 2 (대화 누계라 세지 않음)
+  null, // 27: 깨진 줄
 ];
 const AGY_TOTAL: TokenUsage = {
-  input: 129285,
-  cacheRead: 896402,
+  input: 74676,
+  cacheRead: 582010,
   cacheWrite: 0,
-  output: 19279,
+  output: 12514,
 };
 
 const CODEX_LINE_USAGES: (TokenUsage | null)[] = [
-  null, // turn/started
-  { input: 2383, cacheRead: 10368, cacheWrite: 0, output: 76 }, // tokenUsage 1 (12751 - 10368)
-  { input: 138, cacheRead: 12748, cacheWrite: 0, output: 5 }, // tokenUsage 2 (12886 - 12748)
-  null, // turn/completed
-  null, // 깨진 줄
+  null, // 1: thread/started
+  null, // 2: turn/started
+  { input: 2406, cacheRead: 10368, cacheWrite: 0, output: 88 }, // 3: 첫 total (12774 - 10368)
+  null, // 4: 같은 total 반복 -> null
+  null, // 5: turn/completed (interrupted)
+  null, // 6: resume 직후 같은 total 반복 -> null
+  null, // 7: turn/started
+  { input: 76, cacheRead: 12887, cacheWrite: 0, output: 8 }, // 8: 앞 total과의 차이 ((25737-23255)-2406)
+  null, // 9: turn/completed
+  null, // 10: 깨진 줄
 ];
 const CODEX_TOTAL: TokenUsage = {
-  input: 2521,
-  cacheRead: 23116,
+  input: 2482,
+  cacheRead: 23255,
   cacheWrite: 0,
-  output: 81,
+  output: 96,
 };
 
 const CLAUDE_LINE_USAGES: (TokenUsage | null)[] = [
@@ -278,6 +304,7 @@ describe("waitMaxSecondsFor", () => {
     expect(waitMaxSecondsFor(clientName, 45)).toBe(200);
     expect(waitMaxSecondsFor(clientName, 30)).toBe(200);
     expect(waitMaxSecondsFor(clientName, 60)).toBe(200);
+    expect(waitMaxSecondsFor(clientName, 300)).toBe(200);
   });
 
   it.each(["openai-mcp", "chatgpt", "codex", "cursor", "test", "", undefined])(
@@ -285,7 +312,7 @@ describe("waitMaxSecondsFor", () => {
     (clientName) => {
       expect(waitMaxSecondsFor(clientName, 45)).toBe(45);
       expect(waitMaxSecondsFor(clientName, 30)).toBe(30);
-      expect(waitMaxSecondsFor(clientName, 90)).toBe(90);
+      expect(waitMaxSecondsFor(clientName, 300)).toBe(300);
     },
   );
 });
@@ -366,14 +393,16 @@ describe("MCP wait·gather의 클라이언트별 대기 상한", () => {
     },
   );
 
-  it("VOCALOID_WAIT_MAX_SECONDS는 비-Claude 클라이언트에 적용되고 Claude는 200초다", async () => {
-    vi.stubEnv("VOCALOID_WAIT_MAX_SECONDS", "30");
-
-    for (const [clientName, expected] of [
-      ["openai-mcp", 30],
-      ["", 30],
-      ["claude-ai", 200],
-    ] as const) {
+  it.each([
+    ["30", "openai-mcp", 30],
+    ["30", "", 30],
+    ["30", "claude-ai", 200],
+    ["300", "openai-mcp", 300],
+    ["300", "claude-ai", 200],
+  ])(
+    "VOCALOID_WAIT_MAX_SECONDS=%s이면 %j의 상한은 %i초다(Claude는 항상 200초)",
+    async (envValue, clientName, expected) => {
+      vi.stubEnv("VOCALOID_WAIT_MAX_SECONDS", envValue);
       const { engine } = makeTestEngine();
       const clock = new FakeClock();
       const { call } = await connectAs(engine, clientName, { clock, waitPollMs: 250 });
@@ -382,8 +411,8 @@ describe("MCP wait·gather의 클라이언트별 대기 상한", () => {
       const waited = await call("wait", { job_ids: [id] });
       expect(waited.data?.timeout_seconds).toBe(expected);
       expect(clock.now()).toBe(expected * 1000);
-    }
-  });
+    },
+  );
 
   it.each([
     ["wait", "claude-ai", undefined, 5],
@@ -487,87 +516,257 @@ describe("MCP wait·gather의 클라이언트별 대기 상한", () => {
 });
 
 // ============================================================================
-// 2. 세 드라이버의 usageFromLine (실측 fixture + 깨진 줄/사용량 없는 줄)
+// 2. 세 드라이버의 usageReader (실측 fixture + 누계/중복 무시 + 상태 격리)
 // ============================================================================
 
-describe("세 드라이버의 usageFromLine", () => {
-  async function usageParserFor(
-    provider: "gemini" | "codex" | "claude",
-  ): Promise<(line: string) => TokenUsage | null> {
+describe("세 드라이버의 usageReader", () => {
+  async function driverFor(provider: "gemini" | "codex" | "claude"): Promise<WorkerDriver> {
     const home = await realpath(await temporaryDir());
     const found = createDrivers(home).find((d) => d.provider === provider);
     if (!found) throw new Error(`driver not found: ${provider}`);
-    const parse = found.usageFromLine;
-    expect(parse, `${provider}.usageFromLine`).toBeTypeOf("function");
-    if (!parse) throw new Error(`usageFromLine missing: ${provider}`);
-    return (line: string) => parse.call(found, line);
+    expect(found.usageReader, `${provider}.usageReader`).toBeTypeOf("function");
+    return found;
   }
 
-  it("gemini(agy): agy.jsonl의 각 줄과 합계를 정확히 센다", async () => {
-    const usageFromLine = await usageParserFor("gemini");
-    const lines = await readFixtureLines("agy.jsonl");
-    expect(lines).toHaveLength(AGY_LINE_USAGES.length);
-
-    const parsed = lines.map((line) => usageFromLine(line));
-    expect(parsed).toEqual(AGY_LINE_USAGES);
-    expect(sumUsage(parsed)).toEqual(AGY_TOTAL);
-  });
-
-  it("codex: codex.jsonl의 last만 더하고 input에서 cachedInputTokens를 뺀다", async () => {
-    const usageFromLine = await usageParserFor("codex");
-    const lines = await readFixtureLines("codex.jsonl");
-    expect(lines).toHaveLength(CODEX_LINE_USAGES.length);
-
-    const parsed = lines.map((line) => usageFromLine(line));
-    expect(parsed).toEqual(CODEX_LINE_USAGES);
-    expect(sumUsage(parsed)).toEqual(CODEX_TOTAL);
-  });
-
-  it("codex: cacheWriteInputTokens는 cacheWrite로, outputTokens는 reasoning 포함 그대로 둔다", async () => {
-    const usageFromLine = await usageParserFor("codex");
-    const line = JSON.stringify({
+  function codexUsageLine(
+    threadId: string,
+    total: {
+      inputTokens: number;
+      cachedInputTokens: number;
+      cacheWriteInputTokens: number;
+      outputTokens: number;
+      reasoningOutputTokens?: number;
+    },
+    last = {
+      inputTokens: 99999,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 99999,
+      outputTokens: 99999,
+      reasoningOutputTokens: 0,
+    },
+  ) {
+    return JSON.stringify({
       method: "thread/tokenUsage/updated",
       params: {
+        threadId,
         tokenUsage: {
           total: {
-            totalTokens: 99999,
-            inputTokens: 90000,
-            cachedInputTokens: 80000,
-            cacheWriteInputTokens: 5000,
-            outputTokens: 9999,
-            reasoningOutputTokens: 3000,
+            totalTokens: total.inputTokens + total.outputTokens,
+            reasoningOutputTokens: 0,
+            ...total,
           },
           last: {
-            totalTokens: 1200,
-            inputTokens: 1000,
-            cachedInputTokens: 400,
-            cacheWriteInputTokens: 150,
-            outputTokens: 200,
-            reasoningOutputTokens: 50,
+            totalTokens: last.inputTokens + last.outputTokens,
+            ...last,
           },
         },
       },
     });
-    expect(usageFromLine(line)).toEqual({
+  }
+
+  it("gemini(agy): agy.jsonl의 step_update usage만 더하고 누계 result.usage는 세지 않는다", async () => {
+    const driver = await driverFor("gemini");
+    const readLine = driver.usageReader();
+    const lines = await readFixtureLines("agy.jsonl");
+    expect(lines).toHaveLength(AGY_LINE_USAGES.length);
+
+    const parsed = lines.map((line) => readLine(line));
+    expect(parsed).toEqual(AGY_LINE_USAGES);
+    // result 줄(17, 26번째)은 반드시 null이어야 한다.
+    expect(parsed[16]).toBeNull();
+    expect(parsed[25]).toBeNull();
+    expect(sumUsage(parsed)).toEqual(AGY_TOTAL);
+  });
+
+  it("gemini(agy): result.usage 단독 줄이나 usage 없는 step_update는 null이다", async () => {
+    const driver = await driverFor("gemini");
+    const readLine = driver.usageReader();
+
+    const resultOnly = JSON.stringify({
+      event: "result",
+      result: {
+        status: "SUCCESS",
+        usage: {
+          input_tokens: 5000,
+          output_tokens: 500,
+          thinking_tokens: 100,
+          cache_read_tokens: 20000,
+          total_tokens: 5500,
+        },
+      },
+    });
+    const stepWithoutUsage = JSON.stringify({
+      event: "step_update",
+      step_update: { step_index: 0, state: "DONE", step_type: "user_input" },
+    });
+
+    expect(readLine(resultOnly)).toBeNull();
+    expect(readLine(stepWithoutUsage)).toBeNull();
+  });
+
+  it("codex: codex.jsonl의 같은 total 반복은 무시하고 증가분만 센다", async () => {
+    const driver = await driverFor("codex");
+    const readLine = driver.usageReader();
+    const lines = await readFixtureLines("codex.jsonl");
+    expect(lines).toHaveLength(CODEX_LINE_USAGES.length);
+
+    const parsed = lines.map((line) => readLine(line));
+    expect(parsed).toEqual(CODEX_LINE_USAGES);
+    // 4·6번째 줄(같은 total 반복)은 null이다.
+    expect(parsed[3]).toBeNull();
+    expect(parsed[5]).toBeNull();
+    expect(sumUsage(parsed)).toEqual(CODEX_TOTAL);
+  });
+
+  it("codex: last가 아니라 같은 threadId의 total 차이를 세고 cacheWrite·reasoning을 맞게 처리한다", async () => {
+    const driver = await driverFor("codex");
+    const readLine = driver.usageReader();
+
+    const first = codexUsageLine("thr-1", {
+      inputTokens: 1000,
+      cachedInputTokens: 400,
+      cacheWriteInputTokens: 150,
+      outputTokens: 200,
+      reasoningOutputTokens: 50,
+    });
+    const sameTotal = codexUsageLine("thr-1", {
+      inputTokens: 1000,
+      cachedInputTokens: 400,
+      cacheWriteInputTokens: 150,
+      outputTokens: 200,
+      reasoningOutputTokens: 50,
+    });
+    const next = codexUsageLine("thr-1", {
+      inputTokens: 1500,
+      cachedInputTokens: 700,
+      cacheWriteInputTokens: 200,
+      outputTokens: 260,
+      reasoningOutputTokens: 80,
+    });
+
+    expect(readLine(first)).toEqual({
       input: 600,
       cacheRead: 400,
       cacheWrite: 150,
       output: 200,
     });
+    // last에 큰 값이 들어 있어도 total이 같으면 null이다.
+    expect(readLine(sameTotal)).toBeNull();
+    // (1500 - 700) - (1000 - 400) = 200
+    expect(readLine(next)).toEqual({
+      input: 200,
+      cacheRead: 300,
+      cacheWrite: 50,
+      output: 60,
+    });
+  });
+
+  it("codex: total이 앞 값보다 작아지면 새 대화로 보고 그 total을 그대로 센다", async () => {
+    const driver = await driverFor("codex");
+    const readLine = driver.usageReader();
+
+    const beforeReset = codexUsageLine("thr-1", {
+      inputTokens: 1000,
+      cachedInputTokens: 400,
+      cacheWriteInputTokens: 50,
+      outputTokens: 200,
+    });
+    const afterReset = codexUsageLine("thr-1", {
+      inputTokens: 300,
+      cachedInputTokens: 100,
+      cacheWriteInputTokens: 10,
+      outputTokens: 40,
+    });
+
+    expect(readLine(beforeReset)).toEqual({
+      input: 600,
+      cacheRead: 400,
+      cacheWrite: 50,
+      output: 200,
+    });
+    expect(readLine(afterReset)).toEqual({
+      input: 200,
+      cacheRead: 100,
+      cacheWrite: 10,
+      output: 40,
+    });
+  });
+
+  it("codex: 서로 다른 threadId는 독립적으로 앞 total을 기억한다", async () => {
+    const driver = await driverFor("codex");
+    const readLine = driver.usageReader();
+
+    const total1 = {
+      inputTokens: 1000,
+      cachedInputTokens: 400,
+      cacheWriteInputTokens: 0,
+      outputTokens: 50,
+    };
+    const total2 = {
+      inputTokens: 1400,
+      cachedInputTokens: 700,
+      cacheWriteInputTokens: 0,
+      outputTokens: 80,
+    };
+
+    expect(readLine(codexUsageLine("thr-A", total1))).toEqual({
+      input: 600,
+      cacheRead: 400,
+      cacheWrite: 0,
+      output: 50,
+    });
+    // 다른 threadId에서 같은 total이 와도 중복으로 버리지 않는다.
+    expect(readLine(codexUsageLine("thr-B", total1))).toEqual({
+      input: 600,
+      cacheRead: 400,
+      cacheWrite: 0,
+      output: 50,
+    });
+    // thr-A의 같은 total 반복은 null이다.
+    expect(readLine(codexUsageLine("thr-A", total1))).toBeNull();
+    // thr-A가 늘어나면 thr-A의 앞 값과의 차이를 센다.
+    expect(readLine(codexUsageLine("thr-A", total2))).toEqual({
+      input: 100,
+      cacheRead: 300,
+      cacheWrite: 0,
+      output: 30,
+    });
+  });
+
+  it("codex: 새로 만든 usageReader는 이전 해석기의 상태를 공유하지 않는다", async () => {
+    const driver = await driverFor("codex");
+    const line = codexUsageLine("thr-shared", {
+      inputTokens: 1000,
+      cachedInputTokens: 400,
+      cacheWriteInputTokens: 20,
+      outputTokens: 50,
+    });
+    const expected: TokenUsage = { input: 600, cacheRead: 400, cacheWrite: 20, output: 50 };
+
+    const firstReader = driver.usageReader();
+    expect(firstReader(line)).toEqual(expected);
+    expect(firstReader(line)).toBeNull();
+
+    // 새 해석기는 첫 줄부터 다시 센다.
+    const secondReader = driver.usageReader();
+    expect(secondReader(line)).toEqual(expected);
+    expect(secondReader(line)).toBeNull();
   });
 
   it("claude: claude.jsonl의 model_usage_since_last_result만 더한다(assistant·누계·최상위 usage 무시)", async () => {
-    const usageFromLine = await usageParserFor("claude");
+    const driver = await driverFor("claude");
+    const readLine = driver.usageReader();
     const lines = await readFixtureLines("claude.jsonl");
     expect(lines).toHaveLength(CLAUDE_LINE_USAGES.length);
 
-    const parsed = lines.map((line) => usageFromLine(line));
+    const parsed = lines.map((line) => readLine(line));
     expect(parsed).toEqual(CLAUDE_LINE_USAGES);
     expect(sumUsage(parsed)).toEqual(CLAUDE_TOTAL);
   });
 
   it("claude: model_usage_since_last_result에 모델이 여러 개면 모두 더한다", async () => {
-    const usageFromLine = await usageParserFor("claude");
+    const driver = await driverFor("claude");
+    const readLine = driver.usageReader();
     const line = JSON.stringify({
       type: "result",
       usage: {
@@ -599,7 +798,7 @@ describe("세 드라이버의 usageFromLine", () => {
         },
       },
     });
-    expect(usageFromLine(line)).toEqual({
+    expect(readLine(line)).toEqual({
       input: 125,
       cacheRead: 2500,
       cacheWrite: 375,
@@ -610,7 +809,8 @@ describe("세 드라이버의 usageFromLine", () => {
   it.each(["gemini", "codex", "claude"] as const)(
     "%s: 빈 줄, 깨진 JSON, 원시값, 사용량 없는 객체에서 던지지 않고 null을 돌려준다",
     async (provider) => {
-      const usageFromLine = await usageParserFor(provider);
+      const driver = await driverFor(provider);
+      const readLine = driver.usageReader();
       const inputs = [
         "",
         "   ",
@@ -621,6 +821,8 @@ describe("세 드라이버의 usageFromLine", () => {
         "123",
         '"hello"',
         "{}",
+        '{"event":"step_update"}',
+        '{"event":"step_update","step_update":{}}',
         '{"event":"result"}',
         '{"event":"result","result":{}}',
         '{"method":"thread/tokenUsage/updated"}',
@@ -628,8 +830,8 @@ describe("세 드라이버의 usageFromLine", () => {
         '{"type":"result"}',
       ];
       for (const line of inputs) {
-        expect(() => usageFromLine(line)).not.toThrow();
-        expect(usageFromLine(line), line).toBeNull();
+        expect(() => readLine(line)).not.toThrow();
+        expect(readLine(line), line).toBeNull();
       }
     },
   );
@@ -694,7 +896,7 @@ describe("LocalEngine.usage", () => {
     const since = new Date("2026-12-17T00:00:00.000Z");
     const t = "2026-12-17T02:00:00.000Z";
 
-    // gemini + null 두 건은 한 묶음으로 합쳐지고, gemini + 명시 모델은 따로 묶인다.
+    // gemini + null 두 건, codex + gpt-6.2-sol 두 건(같은 threadId라도 작업마다 새 해석기)을 묶는다.
     await f.seedJob({ provider: "gemini", model: null, createdAt: t, events: agyRaw });
     await f.seedJob({ provider: "gemini", model: null, createdAt: t, events: agyRaw });
     await f.seedJob({
@@ -703,6 +905,7 @@ describe("LocalEngine.usage", () => {
       createdAt: t,
       events: agyRaw,
     });
+    await f.seedJob({ provider: "codex", model: "gpt-6.2-sol", createdAt: t, events: codexRaw });
     await f.seedJob({ provider: "codex", model: "gpt-6.2-sol", createdAt: t, events: codexRaw });
     await f.seedJob({
       provider: "claude",
@@ -737,8 +940,13 @@ describe("LocalEngine.usage", () => {
         {
           provider: "codex",
           model: "gpt-6.2-sol",
-          jobs: 1,
-          usage: CODEX_TOTAL,
+          jobs: 2,
+          usage: {
+            input: CODEX_TOTAL.input * 2,
+            cacheRead: CODEX_TOTAL.cacheRead * 2,
+            cacheWrite: CODEX_TOTAL.cacheWrite * 2,
+            output: CODEX_TOTAL.output * 2,
+          },
         },
         {
           provider: "claude",
@@ -750,7 +958,7 @@ describe("LocalEngine.usage", () => {
     );
   });
 
-  it("since 뒤에 만들어졌거나 바뀐 일만 센다", async () => {
+  it("since와 같거나 뒤에 만들어졌거나 바뀐 일만 센다", async () => {
     const f = await setupStore();
     const agyRaw = await readFile(join(FIXTURE_DIR, "agy.jsonl"), "utf8");
     const codexRaw = await readFile(join(FIXTURE_DIR, "codex.jsonl"), "utf8");
@@ -763,10 +971,26 @@ describe("LocalEngine.usage", () => {
       provider: "gemini",
       model: "old-model",
       createdAt: "2026-12-16T01:00:00.000Z",
-      updatedAt: "2026-12-17T05:59:00.000Z",
+      updatedAt: "2026-12-17T05:59:59.999Z",
       events: agyRaw,
     });
-    // 2) createdAt은 이전이지만 updatedAt이 since 이후 -> 포함
+    // 2) createdAt은 이전이지만 updatedAt이 since와 정확히 같음 -> 포함
+    await f.seedJob({
+      provider: "gemini",
+      model: "exact-updated",
+      createdAt: "2026-12-16T01:00:00.000Z",
+      updatedAt: "2026-12-17T06:00:00.000Z",
+      events: agyRaw,
+    });
+    // 3) createdAt이 since와 정확히 같음 -> 포함
+    await f.seedJob({
+      provider: "codex",
+      model: "exact-created",
+      createdAt: "2026-12-17T06:00:00.000Z",
+      updatedAt: "2026-12-17T06:00:00.000Z",
+      events: codexRaw,
+    });
+    // 4) createdAt은 이전이지만 updatedAt이 since 이후 -> 포함
     await f.seedJob({
       provider: "codex",
       model: "updated-after",
@@ -774,7 +998,7 @@ describe("LocalEngine.usage", () => {
       updatedAt: "2026-12-17T06:01:00.000Z",
       events: codexRaw,
     });
-    // 3) createdAt·updatedAt 모두 since 이후 -> 포함
+    // 5) createdAt·updatedAt 모두 since 이후 -> 포함
     await f.seedJob({
       provider: "claude",
       model: "created-after",
@@ -786,9 +1010,11 @@ describe("LocalEngine.usage", () => {
     const report = await f.engine.usage({ since });
     expect(report.since).toBe(since.toISOString());
     expect(report.unknown).toEqual([]);
-    expect(report.groups).toHaveLength(2);
+    expect(report.groups).toHaveLength(4);
     expect(report.groups).toEqual(
       expect.arrayContaining([
+        { provider: "gemini", model: "exact-updated", jobs: 1, usage: AGY_TOTAL },
+        { provider: "codex", model: "exact-created", jobs: 1, usage: CODEX_TOTAL },
         { provider: "codex", model: "updated-after", jobs: 1, usage: CODEX_TOTAL },
         { provider: "claude", model: "created-after", jobs: 1, usage: CLAUDE_TOTAL },
       ]),
@@ -859,7 +1085,8 @@ describe("LocalEngine.usage", () => {
     });
   });
 
-  it("공통 코드는 공급자 이름으로 분기하지 않고 주입된 드라이버의 usageFromLine을 쓴다", async () => {
+  it("공통 코드는 공급자 이름으로 분기하지 않고 작업마다 새 usageReader를 만든다", async () => {
+    const readerCreations = vi.fn();
     const customDriver: WorkerDriver = {
       provider: "custom-worker",
       liveSteer: false,
@@ -868,30 +1095,45 @@ describe("LocalEngine.usage", () => {
       checkWorkspace: async () => null,
       checkGrants: async () => null,
       runTurn: vi.fn<WorkerDriver["runTurn"]>(),
-      usageFromLine(line: string): TokenUsage | null {
-        if (!line.startsWith("CUSTOM:")) return null;
-        const n = Number(line.slice("CUSTOM:".length));
-        return Number.isFinite(n) ? { input: n, cacheRead: 1, cacheWrite: 2, output: 3 } : null;
+      usageReader() {
+        readerCreations();
+        // 같은 해석기 안에서는 같은 값을 중복으로 세지 않는다.
+        const seen = new Set<string>();
+        return (line: string): TokenUsage | null => {
+          if (!line.startsWith("CUSTOM:")) return null;
+          if (seen.has(line)) return null;
+          seen.add(line);
+          const n = Number(line.slice("CUSTOM:".length));
+          return Number.isFinite(n) ? { input: n, cacheRead: 1, cacheWrite: 2, output: 3 } : null;
+        };
       },
     };
     const f = await setupStore([customDriver]);
     const since = new Date("2026-12-17T00:00:00.000Z");
+    const events = "noise\nCUSTOM:10\nCUSTOM:10\nCUSTOM:25\n";
     await f.seedJob({
       provider: "custom-worker",
       model: "custom-1",
       createdAt: "2026-12-17T01:00:00.000Z",
-      events: "noise\nCUSTOM:10\nCUSTOM:25\n",
+      events,
+    });
+    await f.seedJob({
+      provider: "custom-worker",
+      model: "custom-1",
+      createdAt: "2026-12-17T01:05:00.000Z",
+      events,
     });
 
     const report = await f.engine.usage({ since });
+    expect(readerCreations).toHaveBeenCalledTimes(2);
     expect(report).toEqual({
       since: since.toISOString(),
       groups: [
         {
           provider: "custom-worker",
           model: "custom-1",
-          jobs: 1,
-          usage: { input: 35, cacheRead: 2, cacheWrite: 4, output: 6 },
+          jobs: 2,
+          usage: { input: 70, cacheRead: 4, cacheWrite: 8, output: 12 },
         },
       ],
       unknown: [],
@@ -956,6 +1198,7 @@ describe("MCP usage 도구", () => {
     ["hours=-1", { hours: -1 }],
     ["hours=721(최대 720 초과)", { hours: 721 }],
     ["hours가 문자열", { hours: "24" }],
+    ["job_ids 빈 배열", { job_ids: [] }],
     ["job_ids 51개(최대 50 초과)", { job_ids: Array.from({ length: 51 }, (_, i) => `vc-${i}`) }],
     ["job_ids가 배열이 아님", { job_ids: "vc-1" }],
   ])("잘못된 입력(%s)은 엔진을 부르기 전에 거절한다", async (_label, args) => {

@@ -59,7 +59,7 @@
 
 | 파일 | 사용량이 든 줄 | 합계(input / cacheRead / cacheWrite / output) |
 | --- | --- | --- |
-| agy.jsonl | step_update의 usage 24줄, result 2줄 | step의 usage만 더한다. 합계는 둘째 result의 값과 같다 |
+| agy.jsonl | step_update의 usage 22줄, result 2줄 | step의 usage만 더한다. 합계는 둘째 result의 값과 같다 |
 | codex.jsonl | tokenUsage 4줄(앞 3줄은 같은 total) | 합계는 마지막 `total`과 같다. `inputTokens - cachedInputTokens`가 input이다 |
 | claude.jsonl | result 4줄 | `model_usage_since_last_result`만 더한다 |
 
@@ -125,4 +125,6 @@
 - 구현은 engineer(Codex gpt-6.3-astra), 테스트는 GPT(gpt-6.3-astra)와 Gemini(gemini-4-neon)가 명세만 보고 따로 썼다(`test/m10.gpt.test.ts` 56개, `test/m10.gemini.test.ts` 75개). 지휘자가 기존 테스트의 가짜 드라이버와 도구 목록을 맞췄다. `npm run check` 통과(1020개).
 - 결함 24개를 하나씩 넣어 두 테스트를 돌렸다. 둘 다 23개를 잡았다. 둘 다 놓친 것은 요청별 `_meta` 읽기를 뺀 것인데, SDK가 `getClientVersion()`을 요청마다 채워 동작이 같다.
 - 새 코드로 띄운 stdio 서버에 이름 `claude-code`로 붙으면 `wait`의 `timeout_seconds`가 200이었다. 리뷰에서 agy `result`와 codex 알림의 중복 계산이 나와 `usageReader`로 고쳤다(아래).
-- 남은 확인: 배포 뒤 claude.ai와 ChatGPT에서의 `timeout_seconds`.
+- 리뷰 3인조(gpt-6.2-sol, claude-sonnet-5-5, gemini-4-hydrogen)가 사용량 중복 계산 2건을 찾았다. agy `result.usage`가 대화 누계였고, codex app-server가 이어 하기와 중단 때 같은 알림을 다시 보냈다. 둘 다 실제 기록으로 확인하고 `usageReader`로 고쳤다. 같은 리뷰의 구조 지적(해석 코드는 `protocol.ts`로)도 반영했다.
+- 고친 뒤 테스트는 GPT 62개, Gemini 84개다. 새 codex 해석에 결함 4개를 넣어 봤고 두 테스트 모두 4개를 잡았다. `npm run check` 통과(1035개).
+- 남은 확인: 배포 뒤 claude.ai와 ChatGPT에서의 `timeout_seconds`. 리뷰에서 2025년 판 HTTP 연결은 요청마다 서버를 새로 만들어 클라이언트 이름을 잃는다는 지적이 나왔다. 그러면 claude.ai도 45초가 된다. claude.ai가 2026-07-28 판으로 붙으면 문제가 없으므로 배포 뒤 확인하고, 45초가 나오면 User-Agent를 마지막 후보로 더한다.

@@ -5,12 +5,10 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import * as z from "zod";
 import { isInside } from "../../../paths.js";
 import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { workerEnv } from "../cli-process.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
-import { parseEvent } from "../driver.js";
 import { homeOverlapReason, movedReason, ownCode, unsafeWriteReason } from "../folders.js";
 import { JobStore } from "../job-store.js";
 import { isLocked } from "../lock.js";
@@ -21,6 +19,7 @@ import {
   parseEdits,
   parseRefusals,
   promptLine,
+  readUsage,
   resolveModel,
 } from "./protocol.js";
 import { AgyVersions, type CurrentVersion } from "./versions.js";
@@ -31,29 +30,9 @@ export const GEMINI_PROVIDER = "gemini";
 /** 권한 모드는 하나뿐이다. 작업 폴더 안은 자유롭고 밖은 샌드박스가 막는다. */
 export const SANDBOX_MODE = "sandbox";
 
-const count = z.int().nonnegative();
-const usageEvent = z.object({
-  event: z.literal("result"),
-  result: z.object({
-    usage: z.object({
-      input_tokens: count,
-      cache_read_tokens: count.default(0),
-      output_tokens: count,
-    }),
-  }),
-});
-
 export class AgyDriver implements WorkerDriver {
-  usageFromLine(line: string): TokenUsage | null {
-    const event = usageEvent.safeParse(parseEvent(line)).data;
-    if (!event) return null;
-    const u = event.result.usage;
-    return {
-      input: u.input_tokens,
-      cacheRead: u.cache_read_tokens,
-      cacheWrite: 0,
-      output: u.output_tokens,
-    };
+  usageReader(): (line: string) => TokenUsage | null {
+    return (line) => readUsage(line);
   }
 
   readonly provider = GEMINI_PROVIDER;

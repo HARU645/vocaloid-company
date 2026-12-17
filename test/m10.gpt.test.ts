@@ -100,13 +100,13 @@ describe.each(["wait", "gather"])("%s", (tool) => {
 const records = {
   gemini: {
     file: "agy",
-    lines: [3, 5],
-    total: { input: 129285, cacheRead: 896402, cacheWrite: 0, output: 19279 },
+    lines: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25],
+    total: { input: 74676, cacheRead: 582010, cacheWrite: 0, output: 12514 },
   },
   codex: {
     file: "codex",
-    lines: [2, 3],
-    total: { input: 2521, cacheRead: 23116, cacheWrite: 0, output: 81 },
+    lines: [3, 8],
+    total: { input: 2482, cacheRead: 23255, cacheWrite: 0, output: 96 },
   },
   claude: {
     file: "claude",
@@ -123,15 +123,38 @@ function fixture(provider: Provider) {
   );
 }
 
-async function parserFor(provider: Provider) {
+async function readerFactory(provider: Provider) {
   const driver = createDrivers(await temporaryDir()).find((d) => d.provider === provider);
-  expect.assert(driver?.usageFromLine, `${provider}.usageFromLine`);
-  return driver.usageFromLine.bind(driver);
+  expect.assert(driver?.usageReader, `${provider}.usageReader`);
+  return driver.usageReader.bind(driver);
 }
 
-describe("usageFromLine", () => {
+async function parserFor(provider: Provider) {
+  const createReader = await readerFactory(provider);
+  return createReader();
+}
+
+function codexUpdate(threadId: string, calls: number) {
+  const tokens = (n: number) => ({
+    totalTokens: 21 * n,
+    inputTokens: 12 * n,
+    cachedInputTokens: 7 * n,
+    cacheWriteInputTokens: 3 * n,
+    outputTokens: 9 * n,
+    reasoningOutputTokens: 4 * n,
+  });
+  return JSON.stringify({
+    method: "thread/tokenUsage/updated",
+    params: { threadId, tokenUsage: { total: tokens(calls), last: tokens(1) } },
+  });
+}
+
+const oneCall = { input: 5, cacheRead: 7, cacheWrite: 3, output: 9 };
+const twoCalls = { input: 10, cacheRead: 14, cacheWrite: 6, output: 18 };
+
+describe("usageReader", () => {
   it.each([
-    ["gemini", { event: "result", result: {} }],
+    ["gemini", { event: "step_update", step_update: {} }],
     ["codex", { method: "thread/tokenUsage/updated", params: {} }],
     ["claude", { type: "result" }],
   ] as const)("ignores %s events without usage and incomplete JSON", async (provider, event) => {
@@ -158,6 +181,66 @@ describe("usageFromLine", () => {
       sum.output += usage.output;
     }
     expect(sum).toEqual(records[provider].total);
+  });
+
+  it("ignores both cumulative agy results even when no steps precede them", async () => {
+    const parse = await parserFor("gemini");
+    const lines = (await fixture("gemini")).trimEnd().split(/\r?\n/);
+    for (const index of [16, 25]) {
+      const line = lines[index];
+      expect.assert(line);
+      expect(JSON.parse(line)).toMatchObject({
+        event: "result",
+        result: { usage: expect.any(Object) },
+      });
+      expect(parse(line)).toBeNull();
+    }
+  });
+
+  it("ignores repeated Codex totals across turns and counts the next difference", async () => {
+    const parse = await parserFor("codex");
+    const lines = (await fixture("codex")).trimEnd().split(/\r?\n/);
+    expect(lines.slice(2, 8).map((line) => parse(line))).toEqual([
+      { input: 2406, cacheRead: 10368, cacheWrite: 0, output: 88 },
+      null,
+      null,
+      null,
+      null,
+      { input: 76, cacheRead: 12887, cacheWrite: 0, output: 8 },
+    ]);
+  });
+
+  it("keeps separate Codex totals for interleaved threads even when last omits calls", async () => {
+    const parse = await parserFor("codex");
+    expect(parse(codexUpdate("a", 1))).toEqual(oneCall);
+    expect(parse(codexUpdate("b", 1))).toEqual(oneCall);
+    expect(parse(codexUpdate("a", 3))).toEqual(twoCalls);
+    expect(parse(codexUpdate("b", 1))).toBeNull();
+    expect(parse(codexUpdate("b", 2))).toEqual(oneCall);
+  });
+
+  it("uses a decreased Codex total as the new baseline", async () => {
+    const parse = await parserFor("codex");
+    expect(parse(codexUpdate("a", 4))).toEqual({
+      input: 20,
+      cacheRead: 28,
+      cacheWrite: 12,
+      output: 36,
+    });
+    expect(parse(codexUpdate("a", 2))).toEqual(twoCalls);
+    expect(parse(codexUpdate("a", 2))).toBeNull();
+    expect(parse(codexUpdate("a", 3))).toEqual(oneCall);
+  });
+
+  it("isolates two active readers created by the same Codex driver", async () => {
+    const createReader = await readerFactory("codex");
+    const first = createReader();
+    expect(first(codexUpdate("a", 1))).toEqual(oneCall);
+    const second = createReader();
+    expect(second(codexUpdate("a", 1))).toEqual(oneCall);
+    expect(second(codexUpdate("a", 3))).toEqual(twoCalls);
+    expect(first(codexUpdate("a", 1))).toBeNull();
+    expect(first(codexUpdate("a", 3))).toEqual(twoCalls);
   });
 
   it("counts all Claude models since the last result", async () => {
@@ -187,25 +270,13 @@ describe("usageFromLine", () => {
     });
   });
 
-  it("counts Codex cache writes and includes reasoning only once", async () => {
+  it("keeps the Codex baseline across malformed and unrelated lines", async () => {
     const parse = await parserFor("codex");
-    const last = {
-      inputTokens: 12,
-      cachedInputTokens: 7,
-      cacheWriteInputTokens: 3,
-      outputTokens: 9,
-      reasoningOutputTokens: 4,
-    };
-    const line = JSON.stringify({
-      method: "thread/tokenUsage/updated",
-      params: { tokenUsage: { last, total: last } },
-    });
-    expect(parse(line)).toEqual({
-      input: 5,
-      cacheRead: 7,
-      cacheWrite: 3,
-      output: 9,
-    });
+    expect(parse(codexUpdate("a", 1))).toEqual(oneCall);
+    expect(parse("{")).toBeNull();
+    expect(parse('{"method":"turn/completed"}')).toBeNull();
+    expect(parse(codexUpdate("a", 1))).toBeNull();
+    expect(parse(codexUpdate("a", 2))).toEqual(oneCall);
   });
 });
 
@@ -271,13 +342,25 @@ describe("LocalEngine.usage", () => {
           provider: "gemini",
           model: null,
           jobs: 2,
-          usage: { input: 258570, cacheRead: 1792804, cacheWrite: 0, output: 38558 },
+          usage: { input: 149352, cacheRead: 1164020, cacheWrite: 0, output: 25028 },
         },
         { provider: "gemini", model: "shared", jobs: 1, usage: records.gemini.total },
         { provider: "codex", model: "shared", jobs: 1, usage: records.codex.total },
         { provider: "claude", model: null, jobs: 1, usage: records.claude.total },
       ]),
     );
+  });
+
+  it("starts a fresh reader for each job and each scan of the same Codex records", async () => {
+    const { engine, seed, store } = await company();
+    for (let i = 0; i < 2; i++) {
+      const id = await seed("codex", null);
+      await writeFile(join(store.dir(id), "events.jsonl"), `${codexUpdate("a", 1)}\n`);
+    }
+    for (let i = 0; i < 2; i++) {
+      const report = await engine.usage({ since });
+      expect(report.groups).toEqual([{ provider: "codex", model: null, jobs: 2, usage: twoCalls }]);
+    }
   });
 
   it("selects only the named jobs even before since and reports missing IDs", async () => {

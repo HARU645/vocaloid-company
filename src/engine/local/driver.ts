@@ -67,8 +67,8 @@ export function parseEvent(line: string): unknown {
 }
 
 export interface WorkerDriver {
-  /** CLI 출력 한 줄의 증가분. 깨졌거나 사용량이 없는 줄은 null */
-  usageFromLine(line: string): TokenUsage | null;
+  /** 작업 기록마다 새로 만들어 첫 줄부터 읽는다. 깨졌거나 사용량이 없는 줄은 null */
+  usageReader(): (line: string) => TokenUsage | null;
   readonly provider: string;
   /** 도는 턴에 지시를 넣을 수 있는지 */
   readonly liveSteer: boolean;

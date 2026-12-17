@@ -19,8 +19,9 @@ async function readUsage(path: string, driver: WorkerDriver): Promise<TokenUsage
   const file = await open(path, "r");
   try {
     const total = emptyUsage();
+    const readLine = driver.usageReader();
     for await (const line of file.readLines()) {
-      const delta = driver.usageFromLine(line);
+      const delta = readLine(line);
       if (delta) add(total, delta);
     }
     return total;

@@ -6,8 +6,8 @@
 
 - **`wait`·`gather`의 상한을 앱별로 나눈다.** 클라이언트 이름에 claude나 anthropic이 들어 있으면 200초, 그 밖은 45초다. claude.ai와 Claude Desktop의 공식 제한은 240초다(claude.com/docs/connectors/building). ChatGPT는 공식 값이 없고 60초에서 끊겼다는 보고가 있다. 진행 알림은 claude.ai의 제한을 늘리지 않는다는 보고가 있어 쓰지 않는다. 응답을 줄이는 방법도 봤지만, 시간이 다 된 응답은 200토큰이 안 되고 비용 대부분은 지휘자가 다시 부를 때 대화를 다시 읽는 것이라 부르는 횟수를 줄였다.
 - **클라이언트 이름은 2026-07-28 판의 요청별 `_meta`에서 먼저 읽고, 없으면 `initialize` 값을 읽는다.** SDK 2.5.0은 2026-07-28 판에서도 `getClientVersion()`을 요청마다 채운다. 그래서 테스트 두 벌 모두 앞의 것을 빼도 통과한다. `getClientVersion()`이 폐기 예정이라 앞의 것을 남겼다.
-- **사용량은 작업 폴더의 `events.jsonl`(CLI 출력 원문)에서 센다.** 세 CLI 모두 토큰을 출력에 남긴다. 실행 중 따로 기록하지 않아도 지난 일까지 셀 수 있다. 줄 해석은 드라이버가 맡는다(`usageFromLine`). Claude의 `modelUsage`는 세션 누계라 `model_usage_since_last_result`를 센다.
-- **tester의 기본을 Gemini(gemini-4-neon, high)로 옮기고 GPT는 tester-gpt로 남긴다.** M9에서 Claude 5시간 한도가 찬 주범이 tester였다. 같은 명세로 GPT(gpt-6.3-astra)와 Gemini가 테스트를 따로 쓰고 구현에 결함 24개를 하나씩 넣어 봤다. 둘 다 23개를 잡았고, 놓친 1개는 위의 동작이 같은 경우다. Gemini는 75개를 6분에, GPT는 56개를 3분 반에 썼고, 명세의 모호한 곳은 Gemini가 5개, GPT가 3개를 짚었다. 구현이 Codex라서 Gemini가 쓰면 다른 회사의 모델이 검증한다. Gemini 한도는 이번 주 83%가 남아 있었다. 1회 비교라 품질 차이는 판단하지 않았다.
+- **사용량은 작업 폴더의 `events.jsonl`(CLI 출력 원문)에서 센다.** 세 CLI 모두 토큰을 출력에 남긴다. 실행 중 따로 기록하지 않아도 지난 일까지 셀 수 있다. 줄 해석은 드라이버가 기록 하나마다 새로 만드는 해석기(`usageReader`)가 맡는다. 누계를 내는 CLI가 있어서다. agy는 `step_update`의 usage만 더한다(`result`는 대화 누계). codex는 스레드별 `total`의 차이를 센다(이어 하기와 중단 때 같은 알림이 다시 온다). Claude는 `model_usage_since_last_result`를 센다(`modelUsage`는 세션 누계). 앞의 두 가지는 리뷰에서 나와 실제 기록으로 확인했다.
+- **tester의 기본을 Gemini(gemini-4-neon, high)로 옮기고 GPT는 tester-gpt로 남긴다.** M9에서 Claude 5시간 한도가 찬 주범이 tester였다. 같은 명세로 GPT(gpt-6.3-astra)와 Gemini가 테스트를 따로 쓰고 구현에 결함 24개를 하나씩 넣어 봤다. 둘 다 23개를 잡았고, 놓친 1개는 위의 동작이 같은 경우다. 첫 판에서 Gemini는 75개를 6분에, GPT는 56개를 3분 반에 썼고, 명세의 모호한 곳은 Gemini가 5개, GPT가 3개를 짚었다. 구현이 Codex라서 Gemini가 쓰면 다른 회사의 모델이 검증한다. Gemini 한도는 이번 주 83%가 남아 있었다. 1회 비교라 품질 차이는 판단하지 않았다.
 
 ## 2026-12-17 (M9 설계)
 
