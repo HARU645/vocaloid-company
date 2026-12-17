@@ -7,6 +7,7 @@ import {
   buildBody,
   DEFAULT_MODEL,
   errorMessages,
+  isBusy,
   type Interaction,
   MAX_VIDEOS,
   outputText,
@@ -159,7 +160,11 @@ export class GeminiApiDriver implements WorkerDriver {
       return end(
         "failed",
         null,
-        `Gemini API 작업이 ${interaction.status ?? "알 수 없는 상태"}로 끝났습니다.${said ? ` API 메시지: ${said}` : ""} 영상 주소가 맞고 공개 영상인지 확인한 뒤 steer로 다시 시키세요.`,
+        `Gemini API 작업이 ${interaction.status ?? "알 수 없는 상태"}로 끝났습니다.${said ? ` API 메시지: ${said}` : ""} ${
+          isBusy(interaction)
+            ? "모델이 붐비는 것이니 잠시 뒤 steer로 다시 시키거나 다른 model로 맡기세요."
+            : "영상 주소가 맞고 공개 영상인지 확인한 뒤 steer로 다시 시키세요."
+        }`,
       );
     const text = outputText(interaction);
     if (text === "")

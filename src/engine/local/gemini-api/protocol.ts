@@ -2,7 +2,7 @@
 import type { TokenUsage } from "../../types.js";
 
 export const API_BASE = "https://generativelanguage.googleapis.com/v1beta/interactions";
-export const DEFAULT_MODEL = "gemini-3.8-flash";
+export const DEFAULT_MODEL = "gemini-4-hydrogen";
 export const THINKING_LEVELS = ["minimal", "low", "medium", "high"] as const;
 /** Gemini 2.5 이후 한 요청에 넣을 수 있는 영상 수 */
 export const MAX_VIDEOS = 10;
@@ -57,6 +57,11 @@ export function errorMessages(interaction: Interaction): string {
     .map((error) => error.message)
     .filter((message): message is string => typeof message === "string" && message !== "")
     .join(" ");
+}
+
+/** 모델이 붐벼서 잠깐 받지 못한 것. 영상이나 질문 탓이 아니다 */
+export function isBusy(interaction: Interaction): boolean {
+  return (interaction.errors ?? []).some((error) => error.code === "UNAVAILABLE");
 }
 
 export const USAGE_KEY = "gemini_api_usage";

@@ -369,7 +369,7 @@ describe("GeminiApiDriver.runTurn: 만드는 요청", () => {
     await driver.runTurn(turnInput({ prompt }).input);
 
     const body = api.creates()[0]?.body ?? null;
-    expect(body?.model).toBe("gemini-3.8-flash");
+    expect(body?.model).toBe("gemini-4-hydrogen");
     expect(body?.background).toBe(true);
     expect(body?.store).toBe(true);
     expect(inputText(body)).toContain("두 영상을 비교해 줘");

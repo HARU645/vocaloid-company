@@ -17,7 +17,7 @@
 - `cwd`는 쓰지 않는다. 지휘자는 아는 아무 폴더나 넣는다. 드라이버의 작업 폴더 검사는 늘 통과한다.
 - `network.domains`나 `approve`로 폴더·도메인을 열면 거절한다. 이 일꾼은 그것을 쓸 수 없다고 안내한다.
 - `mode`는 `api` 하나다. 생략하면 `api`. 다른 값은 거절한다.
-- `model`을 생략하면 `gemini-3.8-flash`. `thinking`은 `minimal`, `low`, `medium`, `high` 중 하나이고 `generation_config.thinking_level`로 넘긴다. 생략하면 보내지 않는다. 다른 값은 턴을 실패로 돌려준다.
+- `model`을 생략하면 `gemini-4-hydrogen`(처음 설계는 `gemini-3.8-flash`, `docs/decisions.md` M11). `thinking`은 `minimal`, `low`, `medium`, `high` 중 하나이고 `generation_config.thinking_level`로 넘긴다. 생략하면 보내지 않는다. 다른 값은 턴을 실패로 돌려준다.
 - 역할의 기본 지시문(`systemPrompt`)은 `system_instruction`으로 넘긴다.
 
 ## API 호출
@@ -39,6 +39,7 @@
   - 401, 403: 키가 틀렸거나 막혔다. 옛 standard 키는 2026년 9월부터 거절되므로 AI Studio에서 새 키를 만들어 키 위치에 넣으라고 안내한다.
   - 400: API의 오류 메시지를 붙이고, 비공개·일부 공개 영상은 볼 수 없다고 안내한다.
   - 404(모델): 모델 이름을 확인하라고 안내한다.
+- 끝난 상태의 `errors[].code`가 `UNAVAILABLE`이면 모델이 붐빈 것이다. 영상 탓이 아니므로 잠시 뒤 다시 시키거나 다른 model을 쓰라고 안내한다.
 - `refusals`와 `edited`는 늘 비어 있다.
 
 ## 사용량
