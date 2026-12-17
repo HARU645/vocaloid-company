@@ -272,7 +272,16 @@ when_to_use: 설계와 범위가 정해진 구현을 맡길 때 쓴다.
 
 역할 파일에는 인터넷 칸이 없다. 인터넷은 작업마다 지휘자가 `network`로 정한다.
 
-역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 4개(implementer, implementer-gemini, reviewer, reader)를 복사해 시작한다.
+역할 폴더는 `%USERPROFILE%\.vocaloid-company\roles\`다. 예시 역할 파일 13개를 복사해 시작한다.
+
+| 묶음 | 역할 |
+| --- | --- |
+| 설계 | architect |
+| 파악 | investigator, analyst |
+| 만들기 | engineer, engineer-light(간단한 작업), engineer-online(인터넷이 필요한 작업), troubleshooter, tester |
+| 검증 | reviewer-gpt, reviewer-claude, reviewer-gemini(기본 리뷰는 셋을 함께), reviewer-deep(큰 변경에 추가), auditor |
+
+큰 작업은 architect가 틀 코드와 설계 메모를 남기고, engineer와 tester가 그것을 보고 동시에 일하고, 리뷰 역할과 auditor가 확인하는 순서로 맡긴다.
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.vocaloid-company\roles"
