@@ -117,3 +117,11 @@
 - 테스트는 구현하지 않은 에이전트(Claude 하위 에이전트)가 명세만 보고 썼다(새 61개, M11 테스트 5개를 M13 동작으로 고침). 구현이 명세와 어긋난 곳은 나오지 않았다.
 - 테스트하지 않은 것: `state.json`의 최근 오류 5개, `status`와 `usage` 도구의 새 칸 출력.
 - 남은 확인: 하루 PC에서 짧은 공개 영상으로 완료, 후속 질문, `status`의 `phase`·`requests`, `usage`의 `requests`. 실제로 한도에 걸리면 `events.jsonl`의 `gemini_api_error` 원문으로 분류 표를 맞춘다.
+
+## M14. 작업 알림, 진행 상황 구분, 바뀐 작업 모아 보기
+
+- 명세는 `docs/m14-spec.md`, 결정은 `docs/decisions.md`의 M14 절에 있다. 설계와 조사는 Claude Doc "작업 완료 알림과 비동기 지휘 설계안"에 있다.
+- 상태: 구현과 테스트를 브랜치 `claude/project-thread-p28lzb`에 올렸다(2026-12-17). 병합과 배포는 하루의 확인을 기다린다.
+- 테스트는 구현하지 않은 에이전트(Claude 하위 에이전트)가 명세만 보고 썼다(98개).
+- 남은 확인(하루 PC): 작업 스케줄러로 뜬 HTTP 서버와 앱이 띄운 stdio 서버 양쪽에서 맡긴 일의 토스트가 화면에 보이는지, Discord 알림이 iPhone에 오는지, 실제 일의 `status`에 `health`와 `elapsed_s`가 나오는지.
+- 다음 후보: ChatGPT MCP Events로 미쿠 깨우기 실험(C2).

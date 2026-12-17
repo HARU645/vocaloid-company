@@ -38,14 +38,14 @@ export async function readNotifyConfig(home: string): Promise<ConfigRead> {
     text = await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
-    return { kind: "invalid", reason: `${path}를 읽지 못했습니다(${(error as Error).name})` };
+    return { kind: "invalid", reason: `notify.json을 읽지 못했습니다(${(error as Error).name})` };
   }
   let raw: unknown;
   try {
     // 메모장이 붙이는 BOM을 받아 준다.
     raw = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
-    return { kind: "invalid", reason: `${path}가 JSON 형식이 아닙니다` };
+    return { kind: "invalid", reason: `notify.json이 JSON 형식이 아닙니다` };
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
@@ -53,7 +53,7 @@ export async function readNotifyConfig(home: string): Promise<ConfigRead> {
     const fields = parsed.error.issues.map((issue) => issue.path.join(".") || "(전체)");
     return {
       kind: "invalid",
-      reason: `${path}의 ${[...new Set(fields)].join(", ")} 값이 맞지 않습니다`,
+      reason: `notify.json의 ${[...new Set(fields)].join(", ")} 값이 맞지 않습니다`,
     };
   }
   const value = parsed.data;
