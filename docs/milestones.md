@@ -113,7 +113,7 @@
 ## M13. Gemini API 한도 대응과 실패한 작업 복구
 
 - 명세는 `docs/m13-spec.md`, 결정은 `docs/decisions.md`의 M13 절에 있다.
-- 상태: 구현과 테스트를 브랜치 `claude/project-thread-qtmj3p`에 올렸다(2026-12-17). 병합과 배포는 하루의 확인을 기다린다.
+- 상태: `main`에 병합(284cfd7)하고 웹·폰용 서버에 배포했다(2026-12-17, 하루 승인). PC에서 `npm run check` 통과, 빌드 성공, 웹 서버와 터널 재시작. 하루의 역할 파일 `video-analyst.md`도 새 문장으로 바꿨다(백업 `video-analyst.md.bak-2026-12-17`).
 - 테스트는 구현하지 않은 에이전트(Claude 하위 에이전트)가 명세만 보고 썼다(새 61개, M11 테스트 5개를 M13 동작으로 고침). 구현이 명세와 어긋난 곳은 나오지 않았다.
 - 테스트하지 않은 것: `state.json`의 최근 오류 5개, `status`와 `usage` 도구의 새 칸 출력.
-- 남은 확인: 하루 PC에서 짧은 공개 영상으로 완료, 후속 질문, `status`의 `phase`·`requests`, `usage`의 `requests`. 실제로 한도에 걸리면 `events.jsonl`의 `gemini_api_error` 원문으로 분류 표를 맞춘다.
+- 남은 확인: Claude 앱의 로컬 서버는 앱을 다시 켜야 새 빌드를 쓴다. 하루 PC에서 짧은 공개 영상으로 완료, 후속 질문, `status`의 `phase`·`requests`, `usage`의 `requests`. 실제로 한도에 걸리면 `events.jsonl`의 `gemini_api_error` 원문으로 분류 표를 맞춘다.
