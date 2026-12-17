@@ -1,10 +1,12 @@
 // Codex 드라이버. 전용 codex의 app-server를 턴마다 새로 띄운다.
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Grants, ModeCheck } from "../../types.js";
+import * as z from "zod";
+import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { type LaunchCli, launchCli } from "../cli-process.js";
 import { type CliSpec, CliVersions } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
+import { parseEvent } from "../driver.js";
 import { homeOverlapReason, movedReason, unsafeWriteReason } from "../folders.js";
 import { runSession } from "./session.js";
 
@@ -13,7 +15,35 @@ export const CODEX_PROVIDER = "codex";
 export const CODEX_MODE = "auto";
 export const CODEX_CLI: CliSpec = { name: "codex", exe: "bin/codex.exe" };
 
+const count = z.int().nonnegative();
+const usageEvent = z.object({
+  method: z.literal("thread/tokenUsage/updated"),
+  params: z.object({
+    tokenUsage: z.object({
+      last: z.object({
+        inputTokens: count,
+        cachedInputTokens: count.default(0),
+        cacheWriteInputTokens: count.default(0),
+        outputTokens: count,
+      }),
+    }),
+  }),
+});
+
 export class CodexDriver implements WorkerDriver {
+  usageFromLine(line: string): TokenUsage | null {
+    const event = usageEvent.safeParse(parseEvent(line)).data;
+    if (!event) return null;
+    const u = event.params.tokenUsage.last;
+    if (u.cachedInputTokens > u.inputTokens) return null;
+    return {
+      input: u.inputTokens - u.cachedInputTokens,
+      cacheRead: u.cachedInputTokens,
+      cacheWrite: u.cacheWriteInputTokens,
+      output: u.outputTokens,
+    };
+  }
+
   readonly provider = CODEX_PROVIDER;
   readonly liveSteer = true;
   protected readonly versions: CliVersions;

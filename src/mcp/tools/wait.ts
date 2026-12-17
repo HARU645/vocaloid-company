@@ -1,37 +1,50 @@
 // 끝나기를 기다리는 도구.
+import type { ServerContext } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { EngineError, type EngineErrorCode } from "../../engine/types.js";
 import { gatherFindings } from "../gather.js";
 import { WAIT_AFTER_ANSWER } from "../instructions.js";
 import { run } from "../tool-result.js";
 import { clampWaitSeconds, waitForJobs } from "../wait.js";
+import {
+  CLAUDE_WAIT_MAX_SECONDS,
+  clientNameFromRequest,
+  waitMaxSecondsFor,
+} from "../wait-limit.js";
 import type { RegisterTools } from "./context.js";
 
 export const registerWaitTools: RegisterTools = (server, context) => {
-  const { engine, waitMaxSeconds, waitPollMs, clock } = context;
+  const { engine, waitMaxSeconds, waitMaxOverride, waitPollMs, clock } = context;
+  const limits = `Claude 앱은 최대 ${waitMaxOverride ?? CLAUDE_WAIT_MAX_SECONDS}초, 그 밖은 최대 ${waitMaxOverride ?? waitMaxSeconds}초`;
+  const timeout = z
+    .number()
+    .positive()
+    .optional()
+    .describe(`기다릴 시간(초). 생략하면 앱별 상한까지 기다린다. ${limits}.`);
+  const secondsFor = (ctx: ServerContext, requested: number | undefined) =>
+    clampWaitSeconds(
+      requested,
+      waitMaxOverride ?? waitMaxSecondsFor(clientNameFromRequest(ctx, server), waitMaxSeconds),
+    );
 
   server.registerTool(
     "gather",
     {
       title: "같은 일의 결과 모아 묶기",
-      description: `assign_same의 리뷰를 같은 파일의 가까운 줄끼리 묶는다. needs_attention에 승인 요청이 있어도 다른 일이 실행 중이면 최대 ${waitMaxSeconds}초까지 기다린다. 승인 대기만 남으면 바로 돌아온다. approve로 답한 뒤 처음 받은 job_ids 전체로 다시 부른다. complete가 true면 수집이 끝났다. groups의 reporters는 해당 위치를 짚은 수, of는 형식에 맞게 답한 수다. unparsed는 직접 읽어야 하는 답변이고 not_done은 실패하거나 중단된 일이다.`,
+      description: `assign_same의 리뷰를 같은 파일의 가까운 줄끼리 묶는다. needs_attention에 승인 요청이 있어도 다른 일이 실행 중이면 기다린다. ${limits}. 승인 대기만 남으면 바로 돌아온다. approve로 답한 뒤 처음 받은 job_ids 전체로 다시 부른다. complete가 true면 수집이 끝났다. groups의 reporters는 해당 위치를 짚은 수, of는 형식에 맞게 답한 수다. unparsed는 직접 읽어야 하는 답변이고 not_done은 실패하거나 중단된 일이다.`,
       inputSchema: z.object({
         job_ids: z
           .array(z.string().min(1))
           .min(1)
           .max(10)
           .describe("assign_same이 돌려준 job_ids. 중복은 하나로 본다"),
-        timeout_seconds: z
-          .number()
-          .positive()
-          .optional()
-          .describe(`기다릴 최대 시간(초). 생략하거나 상한보다 크면 ${waitMaxSeconds}초`),
+        timeout_seconds: timeout,
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ job_ids, timeout_seconds }) =>
+    async ({ job_ids, timeout_seconds }, ctx) =>
       run(async () => {
-        const timeoutSeconds = clampWaitSeconds(timeout_seconds, waitMaxSeconds);
+        const timeoutSeconds = secondsFor(ctx, timeout_seconds);
         const outcome = await gatherFindings(engine, job_ids, {
           timeoutMs: timeoutSeconds * 1000,
           pollMs: waitPollMs,
@@ -52,20 +65,16 @@ export const registerWaitTools: RegisterTools = (server, context) => {
     "wait",
     {
       title: "끝날 때까지 기다리기",
-      description: `하나라도 끝나거나 승인을 요청하면 바로 돌아온다. finished에서 답변과 오류를 읽는다. needs_attention의 approvals는 approve로 답한다. ${WAIT_AFTER_ANSWER} still_running에 남은 ID도 함께 넣는다. 최대 ${waitMaxSeconds}초가 지나면 timed_out이 true다. unknown은 모르는 ID이고 unavailable은 지금 읽지 못한 일이다.`,
+      description: `하나라도 끝나거나 승인을 요청하면 바로 돌아온다. finished에서 답변과 오류를 읽는다. needs_attention의 approvals는 approve로 답한다. ${WAIT_AFTER_ANSWER} still_running에 남은 ID도 함께 넣는다. ${limits}. 시간이 다 되면 timed_out이 true다. unknown은 모르는 ID이고 unavailable은 지금 읽지 못한 일이다.`,
       inputSchema: z.object({
         job_ids: z.array(z.string().min(1)).min(1).max(20).describe("기다릴 작업 ID 목록"),
-        timeout_seconds: z
-          .number()
-          .positive()
-          .optional()
-          .describe(`기다릴 최대 시간(초). 생략하거나 상한보다 크면 ${waitMaxSeconds}초`),
+        timeout_seconds: timeout,
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ job_ids, timeout_seconds }) =>
+    async ({ job_ids, timeout_seconds }, ctx) =>
       run(async () => {
-        const timeoutSeconds = clampWaitSeconds(timeout_seconds, waitMaxSeconds);
+        const timeoutSeconds = secondsFor(ctx, timeout_seconds);
         const outcome = await waitForJobs(engine, job_ids, {
           timeoutMs: timeoutSeconds * 1000,
           pollMs: waitPollMs,

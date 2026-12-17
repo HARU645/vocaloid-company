@@ -10,6 +10,7 @@ export interface ToolContext {
   engine: Engine;
   rolesDir: string;
   waitMaxSeconds: number;
+  waitMaxOverride: number | undefined;
   waitPollMs: number;
   clock: WaitClock;
   git: RunGit;

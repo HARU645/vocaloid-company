@@ -179,6 +179,7 @@ describe("approval across turns", () => {
     driver = {
       provider: "gemini",
       liveSteer: false,
+      usageFromLine: () => null,
       check: async () => ({ ok: true, version: "1.5.0" }),
       checkMode: () => ({ ok: true, mode: "sandbox" }),
       checkWorkspace: async () => null,

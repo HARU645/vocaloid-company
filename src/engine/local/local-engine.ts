@@ -16,6 +16,8 @@ import {
   type ModeCheck,
   type StartJobInput,
   type SteerDelivery,
+  type UsageQuery,
+  type UsageReport,
 } from "../types.js";
 import type { WorkerDriver } from "./driver.js";
 import {
@@ -28,6 +30,7 @@ import {
 } from "./job-store.js";
 import { acquireLock, isLocked } from "./lock.js";
 import { INTERRUPTED_MESSAGE, initialState } from "./runner.js";
+import { collectUsage } from "./usage.js";
 
 const KEEP_FINISHED_MS = 30 * 24 * 60 * 60 * 1000;
 const RESPAWN_AFTER_MS = 5000;
@@ -55,6 +58,10 @@ export class LocalEngine implements Engine {
     this.drivers = options.drivers;
     this.spawnRunner = options.spawnRunner ?? ((jobId) => spawnDetached(this.store.home, jobId));
     this.cancelTimeoutMs = options.cancelTimeoutMs ?? 10_000;
+  }
+
+  usage(query: UsageQuery): Promise<UsageReport> {
+    return collectUsage(this.store, this.drivers, query);
   }
 
   async start(input: StartJobInput): Promise<{ jobId: string }> {
