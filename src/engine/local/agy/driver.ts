@@ -1,7 +1,7 @@
 // 린(Gemini) 드라이버. 전용 agy를 턴마다 새로 띄운다.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,8 +98,14 @@ export class AgyDriver implements WorkerDriver {
     const editsFile = join(this.store.dir(job.id), `edits-${turn}.jsonl`);
     const ownOutputFile = join(this.store.dir(job.id), `own-output-${turn}.txt`);
     // 훅은 도구 호출 때마다 읽는다. agy는 첫 도구 호출 전에 대화 ID를 알린다(실측).
-    const openOwnOutput = (conversationId: string) =>
-      writeFileSync(ownOutputFile, ownOutputDir(home, conversationId));
+    // 훅이 쓰는 도중의 빈 파일을 읽지 않게 임시 파일을 옮겨 놓는다. 같은 ID는 다시 쓰지 않는다.
+    let opened: string | null = null;
+    const openOwnOutput = (conversationId: string) => {
+      if (conversationId === opened) return;
+      writeFileSync(`${ownOutputFile}.tmp`, ownOutputDir(home, conversationId));
+      renameSync(`${ownOutputFile}.tmp`, ownOutputFile);
+      opened = conversationId;
+    };
     if (input.conversationId !== null) openOwnOutput(input.conversationId);
 
     const settings = buildSettings(job.cwd, grants, await protectedPaths(job.cwd, grants));
