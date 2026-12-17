@@ -98,7 +98,7 @@
 - 도는 중 지시가 Codex와 Claude의 같은 턴에 한 번만 들어갔다.
 
 - Paseo 코드를 지운 최종 빌드로 전체 시험을 다시 돌려 확인 120개가 통과했다. 옛 Paseo 작업 ID에는 새로 맡기라는 안내가 나온다.
-- 역할을 붙인 Codex와 Claude 작업 5개에 모델, 모드, 역할 지시문이 적용됐다. 채점은 `docs/m9-evaluation.md`에 있다(지휘자 77점, auditor 74점).
+- 역할을 붙인 Codex와 Claude 작업 5개에 모델, 모드, 역할 지시문이 적용됐다. 채점은 `docs/m9-evaluation.md`에 있다(지휘자 75점, auditor 72점).
 
 남은 것:
 
