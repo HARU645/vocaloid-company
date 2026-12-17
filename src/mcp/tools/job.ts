@@ -98,11 +98,12 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
     },
     async ({ job_id }) =>
       run(async () => {
-        const { state, droppedInstructions } = await engine.cancel(job_id);
+        const { state, error, droppedInstructions } = await engine.cancel(job_id);
         return {
           job_id,
           state,
           dropped_instructions: droppedInstructions,
+          ...(error && { error }),
         };
       }),
   );

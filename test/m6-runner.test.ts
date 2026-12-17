@@ -250,7 +250,7 @@ describe("LocalEngine and runJob", () => {
     await aborted.ready;
     expect(settled).not.toHaveBeenCalled();
     release.open();
-    expect(await cancel).toEqual({ state: "cancelled", droppedInstructions: 2 });
+    expect(await cancel).toEqual({ state: "cancelled", error: null, droppedInstructions: 2 });
     await Promise.all(runners);
     expect(await engine.result(jobId)).toMatchObject({ state: "cancelled", text: null });
     await engine.steer(jobId, "중단 후");
@@ -267,7 +267,7 @@ describe("LocalEngine and runJob", () => {
       expect((await store.inbox(jobId)).map(({ kind }) => kind)).toEqual(["prompt", "cancel"]);
     });
     release.open();
-    expect(await outcome).toEqual({ state: "cancelled", droppedInstructions: 1 });
+    expect(await outcome).toEqual({ state: "cancelled", error: null, droppedInstructions: 1 });
     await Promise.all(runners);
     expect(driver.runTurn).not.toHaveBeenCalled();
     expect(await store.inbox(jobId)).toEqual([]);
@@ -295,7 +295,7 @@ describe("LocalEngine and runJob", () => {
     await queued.ready;
     release.open();
     await Promise.all(runners);
-    expect(await cancellation).toEqual({ state: "done", droppedInstructions: 0 });
+    expect(await cancellation).toEqual({ state: "done", error: null, droppedInstructions: 0 });
     expect(await engine.result(id)).toMatchObject({ state: "done", text: success.text });
   });
 

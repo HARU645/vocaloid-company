@@ -168,16 +168,17 @@ export class LocalEngine implements Engine {
   }
 
   async cancel(jobId: string): Promise<CancelOutcome> {
-    const before = await this.read(jobId);
-    if (before.state.state !== "running") {
-      return { state: before.state.state, droppedInstructions: 0 };
+    const { state: before } = await this.read(jobId);
+    if (before.state !== "running") {
+      return { state: before.state, error: before.error, droppedInstructions: 0 };
     }
     await this.store.addCancel(jobId);
     const deadline = Date.now() + this.cancelTimeoutMs;
     for (;;) {
       const { state } = await this.read(jobId);
       if (state.state !== "running" || Date.now() >= deadline) {
-        return { state: visible(state).state, droppedInstructions: state.droppedInstructions };
+        const { error, droppedInstructions } = state;
+        return { state: visible(state).state, error, droppedInstructions };
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -209,11 +210,10 @@ export class LocalEngine implements Engine {
 
   async result(jobId: string): Promise<JobResult> {
     const { state } = await this.read(jobId);
-    const finished = state.state === "done" || state.state === "failed";
     return {
       jobId,
       state: visible(state).state,
-      text: finished ? state.text : null,
+      text: state.state === "running" ? null : state.text,
       error: state.error,
       network: { domains: state.grants.domains },
       refusals: state.refusals,

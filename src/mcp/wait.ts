@@ -96,24 +96,14 @@ export async function waitForJobs(
     const timedOut = clock.now() >= deadline;
     if (terminal.length > 0 || attention.length > 0 || running.length === 0 || timedOut) {
       const results = await Promise.all(
-        terminal.map(async ({ jobId, state, network, refusals }) => {
-          if (state === "cancelled") {
-            return { job_id: jobId, state, text: null, error: null, network, refusals };
-          }
+        terminal.map(async ({ jobId }) => {
           try {
-            const r = await engine.result(jobId);
-            if (r.state === "needs_permission") {
+            const { state, text, error, network, refusals } = await engine.result(jobId);
+            if (state === "needs_permission") {
               const { approvals } = await engine.status(jobId);
               return { jobId, approvals };
             }
-            return {
-              job_id: jobId,
-              state: r.state,
-              text: r.text,
-              error: r.error,
-              network: r.network,
-              refusals: r.refusals,
-            };
+            return { job_id: jobId, state, text, error, network, refusals };
           } catch (error) {
             setAside(jobId, error);
             return null;

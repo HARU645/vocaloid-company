@@ -119,7 +119,7 @@ inbox 파일에 `...-answer.json`이 늘었다. 내용은 `{"request_id": string
 
 `refusals`는 드라이버가 돌려준 것 뒤에 `desk.refusals`를 붙인다.
 
-**쉬지 않고 이어진 턴.** 앞 턴이 `done`으로 끝나고 남은 지시 때문에 같은 실행기가 바로 다음 턴을 돌리면, 마지막 `text`는 앞 답변, 빈 줄, `---`, 빈 줄, 새 답변이다. `refusals`도 앞의 것을 앞에 붙인다. 뒤 턴이 실패해도 앞 답변은 `text`에 남는다. 한 번 쉬었다가 시작한 턴은 새로 시작한다. 지휘자가 앞 결과를 볼 수 있었기 때문이다.
+**쉬지 않고 이어진 턴.** 앞 턴이 `done`으로 끝나고 남은 지시 때문에 같은 실행기가 바로 다음 턴을 돌리면, 마지막 `text`는 앞 답변, 빈 줄, `---`, 빈 줄, 새 답변이다. `refusals`도 앞의 것을 앞에 붙인다. 뒤 턴이 실패하거나 중단돼도 앞 답변은 `text`에 남는다. 한 번 쉬었다가 시작한 턴은 새로 시작한다. 지휘자가 앞 결과를 볼 수 있었기 때문이다.
 
 ### 감시자
 
@@ -185,6 +185,7 @@ inbox 파일에 `...-answer.json`이 늘었다. 내용은 `{"request_id": string
 
 ### LocalEngine
 
+- 중단된 작업도 `result`와 `wait`는 저장된 `text`와 `error`를 그대로 돌려준다. `cancel` 도구는 프로세스 종료 경고 등 `error`에 값이 있을 때만 응답에 넣는다.
 - **`needs_permission`**: 파일의 `state`가 `running`이고 잠금이 잡혀 있고 `approvals`가 비어 있지 않을 때다. 셋 중 하나라도 아니면 `status.approvals`는 빈 배열이다. 안쪽의 `read()`는 계속 `running`을 돌려준다. `status`, `result`, `answer`, `cancel`이 밖으로 내보낼 때만 바꾼다. 그래야 `steer`, `grant`, `cancel`의 기존 판정이 그대로 맞는다.
 - **`start`**는 `checkGrants({folders: [], domains})`도 불러 문제가 있으면 `invalid_input`으로 거절한다. 검사 순서는 checkWorkspace 다음, check 앞이다.
 - **`steer`**: 드라이버가 `liveSteer`이고 도는 중이면 최대 3초 동안 100ms마다 그 이름이 `delivered`에 들어가는지 본다. 들어가면 `applied`, 아니면 `queued`다. 지시를 넣은 뒤의 상태 조회가 실패해도 오류 대신 `queued`를 돌려준다. 오류로 알리면 지휘자가 같은 지시를 다시 보낸다. `liveSteer`가 아니면 바로 `queued`다. 돌고 있지 않으면 지금처럼 `applied`다.

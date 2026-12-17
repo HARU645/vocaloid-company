@@ -119,8 +119,9 @@ export class FakeEngine implements Engine {
   }
 
   async cancel(jobId: string): Promise<CancelOutcome> {
-    this.get(jobId).state = "cancelled";
-    return { state: "cancelled", droppedInstructions: 0 };
+    const job = this.get(jobId);
+    job.state = "cancelled";
+    return { state: job.state, error: job.error, droppedInstructions: 0 };
   }
 
   async status(jobId: string): Promise<JobStatus> {

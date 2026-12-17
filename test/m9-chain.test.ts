@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { killTreeWarning } from "../src/engine/local/cli-process.js";
 import type { TurnOutcome } from "../src/engine/local/driver.js";
+import { connectTools } from "./m2-fixtures.js";
 import {
   cancelled,
   closeWorlds,
@@ -42,6 +44,28 @@ async function chain(w: World, first: TurnOutcome, ...rest: TurnOutcome[]) {
 }
 
 describe("turns that follow without a pause", () => {
+  it("keeps the earlier answer and shutdown warning when the next turn is cancelled", async () => {
+    const w = await world();
+    const call = await connectTools(w.engine, { companyHome: w.store.home });
+    const text = "첫 답변";
+    const error = killTreeWarning(1234);
+    w.driver.runTurn
+      .mockImplementationOnce(async ({ job }) => {
+        await w.store.addPrompt(job.id, "다음 지시");
+        return answer(text);
+      })
+      .mockImplementationOnce(async (input) => {
+        await input.requestApproval(commandRequest);
+        return { ...cancelled, error };
+      });
+    const job_id = await w.start();
+    await pending(w.engine, job_id);
+    const result = { job_id, state: "cancelled", text, error };
+    expect((await call("cancel", { job_id })).data).toMatchObject({ state: "cancelled", error });
+    expect((await call("result", { job_id })).data).toMatchObject(result);
+    expect((await call("wait", { job_ids: [job_id] })).data?.finished).toMatchObject([result]);
+  });
+
   it("keeps the earlier answer and refusals in front of the new ones", async () => {
     const w = await world();
     const id = await chain(w, answer("첫 답변"), answer("둘째 답변"));

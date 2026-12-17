@@ -119,7 +119,7 @@ export interface JobStatus {
 export interface JobResult {
   jobId: string;
   state: JobState;
-  /** 일꾼의 마지막 답변. 아직 진행 중이거나 중단되었으면 null */
+  /** 진행 중이면 null. 중단돼도 앞 턴의 답변은 남는다. */
   text: string | null;
   error: string | null;
   network: NetworkGrant;
@@ -129,6 +129,7 @@ export interface JobResult {
 /** 중단을 요청한 뒤의 실제 상태. 그 사이 일이 끝났으면 done일 수 있다. */
 export interface CancelOutcome {
   state: JobState;
+  error: string | null;
   /** 중단하면서 버린, 아직 시작하지 않은 지시의 수 */
   droppedInstructions: number;
 }
