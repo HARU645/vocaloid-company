@@ -2,7 +2,7 @@
 import { resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { toApprovalRequest, toReply } from "../src/engine/local/codex/approvals.js";
+import { reviewApproval, toReply } from "../src/engine/local/codex/approvals.js";
 import type { FileChange } from "../src/engine/local/codex/protocol.js";
 import { METHOD_NOT_FOUND, RpcClient, RpcError } from "../src/engine/local/codex/rpc.js";
 import { TurnEvents } from "../src/engine/local/codex/turn-events.js";
@@ -114,7 +114,7 @@ describe("승인 요청 변환", () => {
   it("네트워크 요청의 host와 긴 명령 전체를 옮긴다", () => {
     const command = `curl https://example.org/${"a".repeat(5000)} && whoami`;
     expect(
-      toApprovalRequest(
+      reviewApproval(
         "item/commandExecution/requestApproval",
         {
           ...params,
@@ -140,7 +140,7 @@ describe("승인 요청 변환", () => {
       other: [{ path: "/b", kind: { type: "add" } }],
     };
     expect(
-      toApprovalRequest(
+      reviewApproval(
         "item/fileChange/requestApproval",
         { ...params, reason: "밖에 씀" },
         (id) => files[id] ?? [],
@@ -160,18 +160,19 @@ describe("승인 요청 변환", () => {
       { path: "/a", kind: { type: "update", move_path: "/b" } },
       { path: "/c", kind: { type: "update", move_path: null } },
     ] as unknown as FileChange[];
-    expect(
-      toApprovalRequest("item/fileChange/requestApproval", params, () => files)?.files,
-    ).toEqual([
-      { path: "/a", change: "delete" },
-      { path: "/b", change: "add" },
-      { path: "/c", change: "update" },
-    ]);
+    expect(reviewApproval("item/fileChange/requestApproval", params, () => files)).toMatchObject({
+      kind: "file_change",
+      files: [
+        { path: "/a", change: "delete" },
+        { path: "/b", change: "add" },
+        { path: "/c", change: "update" },
+      ],
+    });
   });
 
   it("모르는 요청은 null이다", () => {
-    expect(toApprovalRequest("item/permissions/requestApproval", params, none)).toBeNull();
-    expect(toApprovalRequest("item/tool/call", params, none)).toBeNull();
+    expect(reviewApproval("item/permissions/requestApproval", params, none)).toBeNull();
+    expect(reviewApproval("item/tool/call", params, none)).toBeNull();
   });
 
   it("허용만 accept다. 요청 하나에만 적용되는 답을 쓴다", () => {

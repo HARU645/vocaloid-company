@@ -18,10 +18,10 @@ const tools = new Set(["commandExecution", "fileChange", "webSearch", "imageView
 function failure(error: Turn["error"]): string {
   switch (error?.codexErrorInfo) {
     case "unauthorized":
-      return "Codex 인증에 실패했습니다. 일꾼의 CODEX_HOME으로 다시 로그인하세요.";
+      return "Codex 인증에 실패했습니다. 일꾼의 CODEX_HOME으로 다시 로그인한 뒤 같은 작업에 steer로 이어서 시키세요.";
     case "usageLimitExceeded":
     case "rateLimitExceeded":
-      return "Codex 사용량 한도에 도달했습니다. 한도가 풀리면 다시 시도하세요.";
+      return "Codex 사용량 한도에 도달했습니다. 한도가 풀린 뒤 같은 작업에 steer로 이어서 시키세요.";
     case "modelNotFound":
       return "Codex에서 모델을 찾을 수 없습니다. 모델 이름을 확인하세요.";
     default:

@@ -1,3 +1,4 @@
+import { ChildProcess, execFile } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -10,6 +11,11 @@ import {
   workerEnv,
 } from "../src/engine/local/cli-process.js";
 import { temporaryDir } from "./m2-fixtures.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, execFile: vi.fn(actual.execFile) };
+});
 
 // Windows의 libuv는 detached가 아닌 자식을 부모와 함께 끝낸다. 그러면 부모만 꺼도 통과하므로
 // Windows에서는 detached로 띄운다. 그 밖에서는 killTree가 프로세스 그룹을 끄므로 그룹에 남긴다.
@@ -75,6 +81,34 @@ async function tree(depth: number) {
 const ended = (child: CliProcess) => child.exitCode !== null || child.signalCode !== null;
 
 describe("killTree", () => {
+  it.runIf(process.platform === "win32")(
+    "taskkill이 실패해도 5초 안에 exit한 경우만 성공한다",
+    async () => {
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      onTestFinished(() => timeout.mockRestore());
+      for (const exits of [true, false]) {
+        const child = Object.assign(new ChildProcess(), { pid: 123 }) as CliProcess;
+        const deadline = new AbortController();
+        timeout.mockReturnValueOnce(deadline.signal);
+        vi.mocked(execFile).mockImplementationOnce((_file, _args, _options, callback) => {
+          callback?.(new Error("taskkill failed"), "", "");
+          return new ChildProcess();
+        });
+        const result = killTree(child);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(timeout).toHaveBeenCalledWith(5000);
+        expect(child.listenerCount("exit")).toBe(1);
+        if (exits) {
+          Object.assign(child, { exitCode: 0 });
+          child.emit("exit", 0, null);
+        } else {
+          deadline.abort();
+        }
+        await expect(result).resolves.toBe(exits);
+      }
+    },
+  );
+
   it("leaves no child or grandchild running", async () => {
     const { child, pids } = await tree(2);
     expect(pids.every(alive)).toBe(true);

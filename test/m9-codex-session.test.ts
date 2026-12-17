@@ -541,9 +541,9 @@ describe("Codex 결과", { timeout: 20_000 }, () => {
   });
 
   it.each([
-    ["unauthorized", /로그인/],
-    ["usageLimitExceeded", /한도/],
-    ["rateLimitExceeded", /한도/],
+    ["unauthorized", /로그인.*같은 작업에 steer로 이어서 시키세요/],
+    ["usageLimitExceeded", /한도가 풀린 뒤 같은 작업에 steer로 이어서 시키세요/],
+    ["rateLimitExceeded", /한도가 풀린 뒤 같은 작업에 steer로 이어서 시키세요/],
     ["modelNotFound", /모델/],
     ["other", /원문 오류 내용/],
   ])("%s 실패는 알맞은 안내를 담는다", async (codexErrorInfo, expected) => {

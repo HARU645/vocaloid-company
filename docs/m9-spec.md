@@ -174,7 +174,7 @@ inbox 파일에 `...-answer.json`이 늘었다. 내용은 `{"request_id": string
 
 - `workerEnv`는 `INHERITED_ENV`에 맞는 이름을 빼고 `extra`를 더한다. agy도 이 함수를 쓴다.
 - `launchCli`는 셸 없이 `windowsHide`로 띄운다. Windows가 아니면 `detached`로 띄워 프로세스 그룹을 만든다.
-- `killTree`는 Windows에서 `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F`를 쓰고, 그 밖에서는 `process.kill(-pid, "SIGKILL")`을 쓴다. 최대 5초 안에 프로세스가 끝난 것을 확인했으면 true, 아니면 false를 돌려준다. 이미 끝난 프로세스면 바로 true다. 다시 시도하지 않는다.
+- `killTree`는 Windows에서 `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F`를 쓰고, 그 밖에서는 `process.kill(-pid, "SIGKILL")`을 쓴다. `taskkill`의 성공 여부와 관계없이 종료 요청을 시작한 때부터 최대 5초 동안 CLI의 `exit`를 기다린다. 종료를 확인하면 true, 시한이 지나도 살아 있으면 false를 돌려준다. 이미 끝난 프로세스면 바로 true다. 다시 시도하지 않는다.
 - false면 드라이버가 답변 끝(`done`)이나 `error`(`failed`, `cancelled`)에 `[프로세스를 끄지 못했습니다. 작업 관리자에서 확인하세요: PID <번호>]`를 남긴다. 문구는 `killTreeWarning` 하나에 둔다.
 
 ### 쓰기로 열 수 없는 폴더
@@ -270,7 +270,7 @@ inbox 파일에 `...-answer.json`이 늘었다. 내용은 `{"request_id": string
 - **내용을 알 수 없는 요청은 지휘자에게 올리지 않고 거절한다.** 명령 요청에 명령과 호스트가 모두 없을 때, 파일 요청의 파일을 모를 때, `grantRoot`가 있을 때다. `refusals`에 `other`로 이유와 함께 남긴다.
 - 파일을 옮기는 변경(`move_path`)은 원래 경로를 `delete`, 목적지를 `add`로 `files`, `refusals`, `edited`에 넣는다. 모르는 변경 종류는 `update`로 본다.
 - 답은 `allow` → `accept`, `deny` → `decline`, `aborted` → `cancel`이다.
-- `deny`에 이유가 있으면 `decline`을 보낸 뒤 `turn/steer`로 `[승인 거절] 이유: <이유>`를 보낸다. 실패해도 무시한다. 일꾼이 이유를 답변에 적을지는 모델이 정한다. 같은 시험 두 번 중 한 번만 적었다. 지휘자는 `refusals`에서 늘 볼 수 있다.
+- `deny`에 이유가 있으면 `decline`을 보낸 뒤 `turn/steer`로 `[승인 거절] 이유: <이유>`를 보낸다. 실패해도 무시한다. 일꾼이 이유를 답변에 적을지는 모델이 정한다. 같은 시험 6번 중 4번 적었다. 지휘자는 `refusals`에서 늘 볼 수 있다.
 - `steer`는 `turn/steer`에 `expectedTurnId`를 넣는다. 성공하면 true, RPC 오류면 false다. 5초 안에 답이 없거나 연결이 끊기면 true이고 `unconfirmed`에 넣는다. 늦게 성공 답이 오면 뺀다.
 
 ### 결과
@@ -424,11 +424,11 @@ Paseo 어댑터(`src/engine/paseo/`), 라우터(`src/engine/router.ts`), `@getpa
 
 ## 12. 진짜 CLI로 확인할 것
 
-가짜로는 알 수 없는 것이다. 2026-12-17에 codex 0.177.4, claude 2.1.351, agy 1.5.32로 확인했다. 대부분 한두 번씩만 돌렸다. 시험할 때는 Paseo 어댑터가 아직 있었고, Paseo 데몬에 닿지 못하게 해 두었다.
+가짜로는 알 수 없는 것이다. 2026-12-17에 codex 0.177.4, claude 2.1.351, agy 1.5.32로 확인했다. 대부분 한두 번씩만 돌렸다. 첫 시험 때는 Paseo 어댑터가 아직 있었고, Paseo 데몬에 닿지 못하게 해 두었다.
 
 | 확인할 것 | 결과 |
 | --- | --- |
-| 1절의 완료 기준 2~7번 | 됐다. 단, 거절한 이유가 Codex의 답변에 나온 것은 두 번 중 한 번이다(6절) |
+| 1절의 완료 기준 2~7번 | 됐다. 단, 거절한 이유가 Codex의 답변에 나온 것은 6번 중 4번이다(6절) |
 | 복사한 codex의 샌드박스 | 관리자 확인 창이 뜨지 않았다. 폴더 밖 쓰기와 curl이 막혔다 |
 | 승인을 오래 기다리기 | 11분 뒤에 허용해도 이어서 끝났다. 1시간 시한이 실제로 지나는 것은 보지 않았다 |
 | 승인 대기 중 중단 | 명령이 실행되지 않았고 프로세스가 남지 않았다 |
@@ -438,7 +438,7 @@ Paseo 어댑터(`src/engine/paseo/`), 라우터(`src/engine/router.ts`), `@getpa
 | `NotebookEdit`, `Skill`, 긴 도구 결과 다시 읽기 | 됐다 |
 | 중단에 걸린 시간 | Codex 0.5~0.8초, Claude 0.6초 |
 | Claude 앱과 ChatGPT 앱이 부모일 때 | 확인하지 않았다 |
-| Paseo 코드를 지운 뒤의 동시 실행과 옛 ID 안내 | 확인하지 않았다 |
+| Paseo 코드를 지운 뒤의 동시 실행과 옛 ID 안내 | 최종 빌드에서 확인했다 |
 
 ## 13. 남은 위험
 

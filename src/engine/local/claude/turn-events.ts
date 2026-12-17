@@ -121,12 +121,14 @@ function failed(detail: string, code = "", status?: number | null): ClaudeResult
   )
     return {
       ok: false,
-      error: "Claude 로그인에 실패했습니다. 일꾼 설정 폴더로 claude auth login을 실행하세요.",
+      error:
+        "Claude 로그인에 실패했습니다. 일꾼 설정 폴더로 claude auth login을 실행한 뒤 같은 작업에 steer로 이어서 시키세요.",
     };
   if (status === 429 || /rate[_ -]?limit|usage[_ -]?limit|hit your limit/i.test(cause))
     return {
       ok: false,
-      error: "Claude 사용량 한도에 도달했습니다. 한도가 갱신된 뒤 다시 맡기세요.",
+      error:
+        "Claude 사용량 한도에 도달했습니다. 한도가 풀린 뒤 같은 작업에 steer로 이어서 시키세요.",
     };
   if (status === 404 || code === "model_not_found")
     return { ok: false, error: "Claude 모델을 찾지 못했습니다. 모델 이름을 확인하세요." };

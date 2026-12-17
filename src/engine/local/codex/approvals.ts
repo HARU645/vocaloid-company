@@ -56,15 +56,6 @@ export function reviewApproval(
   return null;
 }
 
-export function toApprovalRequest(
-  method: string,
-  params: unknown,
-  filesOf: (itemId: string) => readonly FileChange[],
-): ApprovalRequest | null {
-  const review = reviewApproval(method, params, filesOf);
-  return review && "files" in review ? review : null;
-}
-
 export function toReply(decision: ApprovalDecision): ApprovalReply {
   switch (decision.decision) {
     case "allow":

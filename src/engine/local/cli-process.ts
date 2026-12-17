@@ -68,9 +68,9 @@ export async function killTree(child: CliProcess): Promise<boolean> {
     } else {
       process.kill(-pid, "SIGKILL");
     }
-    if (!ended()) await once(child, "exit", { signal });
   } catch {
-    // 종료 요청과 동시에 스스로 끝났을 수도 있다.
+    // 자식이 먼저 사라지면 taskkill이 실패해도 CLI는 곧 끝날 수 있다.
   }
+  if (!ended()) await once(child, "exit", { signal }).catch(() => {});
   return ended();
 }

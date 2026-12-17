@@ -393,7 +393,10 @@ describe("TurnEvents", () => {
         }),
         result("Not logged in · Please run /login", { is_error: true }),
       ).finish("");
-      expect(done).toEqual({ ok: false, error: expect.stringContaining("로그인") });
+      expect(done).toEqual({
+        ok: false,
+        error: expect.stringMatching(/로그인.*같은 작업에 steer로 이어서 시키세요/),
+      });
     });
 
     it("사용량 한도는 그렇게 알린다", () => {
@@ -402,7 +405,11 @@ describe("TurnEvents", () => {
         assistant([{ type: "text", text: "You've hit your limit" }], { error: "rate_limit" }),
         result("You've hit your limit · resets 5pm", { is_error: true, api_error_status: 429 }),
       ).finish("");
-      expect(done).toEqual({ ok: false, error: expect.stringContaining("한도") });
+      expect(done).toEqual({
+        ok: false,
+        error:
+          "Claude 사용량 한도에 도달했습니다. 한도가 풀린 뒤 같은 작업에 steer로 이어서 시키세요.",
+      });
     });
 
     it("다른 실패는 원문을 담는다", () => {
