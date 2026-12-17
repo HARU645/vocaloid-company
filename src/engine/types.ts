@@ -29,6 +29,8 @@ export interface StartJobInput {
   /** 역할의 기본 지시문 */
   systemPrompt?: string;
   title?: string;
+  /** 역할로 맡겼으면 역할 이름. 알림과 보통 걸리는 시간을 나누는 데 쓴다 */
+  role?: string;
   /** 열어 줄 도메인. 꺼짐은 { domains: [] }. 공급자가 이 권한을 지킬 수 없으면 start가 invalid_input으로 거절한다 */
   network: NetworkGrant;
 }
@@ -112,10 +114,34 @@ export interface Grants {
   domains: string[];
 }
 
+/**
+ * 도는 일이 움직이는지. 끝난 일은 null이다.
+ * runner_lost: 실행기 생존 신호가 끊겼다. waiting_approval: 승인 답을 기다린다. waiting: 차례나 한도 뒤 재시도를 기다린다.
+ * stalled: 모델 활동이 공급자 기준 시간보다 오래 없다. quiet: 2분 넘게 모델 활동이 없다(긴 사고나 명령이면 정상). active: 그 밖
+ */
+export type Health =
+  "active" | "quiet" | "waiting" | "waiting_approval" | "stalled" | "runner_lost";
+
+/** 실행기가 하루에게 알리는 일. 채널은 엔진 밖에서 고른다 */
+export interface JobNotice {
+  event: "done" | "failed" | "needs_permission" | "stalled";
+  jobId: string;
+  provider: string;
+  role: string | null;
+  title: string | null;
+  /** 턴 시작부터 알릴 때까지 */
+  elapsedMs: number;
+  error: string | null;
+  lastActivityAt: string | null;
+  at: string;
+}
+
 export interface JobStatus {
   jobId: string;
   state: JobState;
   provider: string;
+  role: string | null;
+  title: string | null;
   model: string | null;
   mode: string | null;
   cwd: string | null;
@@ -131,6 +157,17 @@ export interface JobStatus {
   grants: Grants;
   /** 일꾼이 파일 도구로 고친 파일의 절대 경로. 셸로 고친 파일은 들어가지 않는다 */
   edited: string[];
+  /** 지금(또는 마지막) 턴을 시작한 시각. M14 이전 작업에는 null */
+  turnStartedAt: string | null;
+  /** 실행기 생존 신호. 모델 활동이 아니다 */
+  heartbeatAt: string | null;
+  /** 이 턴에서 멈춤으로 판정한 시각 */
+  stalledAt: string | null;
+  health: Health | null;
+  /** 도는 일은 지금 턴의 경과, 끝난 일은 마지막 턴의 길이 */
+  elapsedMs: number | null;
+  /** 같은 공급자와 역할의 최근 완료 턴 길이 중앙값. 기록이 적으면 null. 추정치다 */
+  typicalMs: number | null;
 }
 
 export interface JobResult {
@@ -191,6 +228,8 @@ export interface Engine {
   answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome>;
   cancel(jobId: string): Promise<CancelOutcome>;
   status(jobId: string): Promise<JobStatus>;
+  /** 도는 일, 승인을 기다리는 일, since 이후 상태가 바뀐 일 */
+  recent(since: Date): Promise<JobStatus[]>;
   result(jobId: string): Promise<JobResult>;
 }
 

@@ -1,12 +1,14 @@
 // 실행기. 작업 하나의 잠금을 잡고, 쌓인 지시를 턴으로 돌리고, 결과를 state.json에 남긴다.
 import { mergeGrants } from "../grants.js";
-import type { Grants } from "../types.js";
+import type { Grants, JobNotice } from "../types.js";
 import { APPROVAL_TIMEOUT_MS, ApprovalDesk } from "./approval-desk.js";
 import type { TurnOutcome, WorkerDriver } from "./driver.js";
+import { recordDuration } from "./durations.js";
 import { InboxWatcher } from "./inbox-watcher.js";
 import type { InboxEntry, JobRecord, JobStateFile, JobStore } from "./job-store.js";
 import { acquireLock } from "./lock.js";
 import { StateWriter } from "./state-writer.js";
+import { TurnWatch } from "./turn-watch.js";
 
 export const INTERRUPTED_MESSAGE =
   "PC가 꺼졌거나 실행기가 멈췄습니다. 작업 폴더의 변경을 확인한 뒤 steer로 이어서 시키세요.";
@@ -21,7 +23,13 @@ export interface RunnerOptions {
   pollMs?: number;
   /** 승인 요청에 답이 없을 때 거절하기까지의 시간. 생략하면 1시간 */
   approvalTimeoutMs?: number;
+  /** 하루에게 알린다. 채널과 설정은 엔진 밖에서 정한다. 실패는 던지지 않고 돌려준다 */
+  notify?: SendNotice;
+  /** 생존 신호와 멈춤 판정 간격. 생략하면 30초 */
+  heartbeatMs?: number;
 }
+
+export type SendNotice = (notice: JobNotice) => Promise<{ channel: string; detail: string }[]>;
 
 export async function runJob(
   store: JobStore,
@@ -106,6 +114,7 @@ async function runNextTurn(
   );
   const added = await Promise.all(prompts.map((name) => store.readGrants(job.id, name)));
   const keepAnswer = continuing && previous.state === "done";
+  const startedAt = new Date().toISOString();
   // 서버가 다음에 조회하기 전에 턴이 바뀌어도 방금 보낸 답과 지시를 확인할 수 있어야 한다.
   const decisionsBefore = continuing ? (previous.decisions ?? []) : [];
   const deliveredBefore = continuing ? (previous.delivered ?? []) : [];
@@ -120,15 +129,36 @@ async function runNextTurn(
     edited: previous.edited ?? [],
     errors: previous.errors ?? [],
     taken: prompts,
+    turnStartedAt: startedAt,
+    heartbeatAt: startedAt,
+    stalledAt: null,
+    notified: [],
+    ...(previous.lastTurnMs !== undefined ? { lastTurnMs: previous.lastTurnMs } : {}),
   };
   await store.writeState(job.id, state);
 
+  const driver = drivers.find((d) => d.provider === job.provider);
   const controller = new AbortController();
   const writer = new StateWriter(store, job.id, state);
+  const notices = new Notices(store, job, options.notify);
   const desk = new ApprovalDesk({
     timeoutMs: options.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
-    save: (approvals, decisions) =>
-      writer.update({ approvals, decisions: [...decisionsBefore, ...decisions] }),
+    save: async (approvals, decisions) => {
+      const before = writer.current();
+      const asking = (before.approvals ?? []).length === 0 && approvals.length > 0;
+      await writer.update({
+        approvals,
+        decisions: [...decisionsBefore, ...decisions],
+        ...(asking ? { notified: addEvent(before.notified, "needs_permission") } : {}),
+      });
+      if (asking) notices.send("needs_permission", writer.current());
+    },
+  });
+  const watch = new TurnWatch({
+    writer,
+    stallAfterMs: driver?.stallAfterMs,
+    ...(options.heartbeatMs !== undefined ? { intervalMs: options.heartbeatMs } : {}),
+    onStalled: () => notices.send("stalled", writer.current()),
   });
   const watcher = new InboxWatcher({
     store,
@@ -144,10 +174,10 @@ async function runNextTurn(
     },
   });
   watcher.start();
+  watch.start();
   let events: Promise<void> = Promise.resolve();
   let outcome: TurnOutcome;
   try {
-    const driver = drivers.find((d) => d.provider === job.provider);
     if (!driver) throw new Error(`공급자 "${job.provider}"의 드라이버가 없습니다`);
     outcome = await driver.runTurn({
       job,
@@ -176,6 +206,7 @@ async function runNextTurn(
     };
   }
   await watcher.stop();
+  await watch.stop();
   desk.close();
   const latest = await writer.stop();
   await events;
@@ -194,10 +225,76 @@ async function runNextTurn(
     final.taken.push(...dropped, ...cancels);
   }
   final.updatedAt = new Date().toISOString();
+  const turnMs = Date.parse(final.updatedAt) - Date.parse(startedAt);
+  const finished = final.state === "done" || final.state === "failed" ? final.state : null;
+  if (finished) final.notified = addEvent(final.notified, finished);
+  if (final.state === "done") final.lastTurnMs = turnMs;
   await store.writeState(job.id, final);
   await store.archive(job.id, final.taken);
   await archiveAnswers(store, job.id, await store.inbox(job.id));
+  if (finished) notices.send(finished, final);
+  if (final.state === "done") {
+    await recordDuration(store.home, {
+      provider: job.provider,
+      role: job.role ?? null,
+      ms: turnMs,
+      at: final.updatedAt,
+    }).catch(() => undefined);
+  }
+  await notices.settle();
   return true;
+}
+
+function addEvent(
+  list: JobNotice["event"][] | undefined,
+  event: JobNotice["event"],
+): JobNotice["event"][] {
+  return [...new Set([...(list ?? []), event])];
+}
+
+/** 턴 하나의 알림. 보내는 동안 다음 일을 막지 않고, 턴이 끝날 때 모두 끝나기를 기다린다. */
+class Notices {
+  private readonly sending: Promise<void>[] = [];
+
+  constructor(
+    private readonly store: JobStore,
+    private readonly job: JobRecord,
+    private readonly notify: SendNotice | undefined,
+  ) {}
+
+  send(event: JobNotice["event"], state: JobStateFile): void {
+    const { notify } = this;
+    if (!notify) return;
+    const at = new Date().toISOString();
+    const started = Date.parse(state.turnStartedAt ?? at);
+    const notice: JobNotice = {
+      event,
+      jobId: this.job.id,
+      provider: this.job.provider,
+      role: this.job.role ?? null,
+      title: this.job.title,
+      elapsedMs: Math.max(0, Date.parse(at) - started),
+      error: event === "failed" ? state.error : null,
+      lastActivityAt: state.progress.lastActivityAt,
+      at,
+    };
+    this.sending.push(
+      notify(notice)
+        .catch((error: unknown) => [
+          { channel: "notify", detail: error instanceof Error ? error.name : "error" },
+        ])
+        .then(async (failures) => {
+          for (const { channel, detail } of failures) {
+            const line = JSON.stringify({ notify_error: { at, channel, event, detail } });
+            await this.store.appendEvent(this.job.id, line).catch(() => undefined);
+          }
+        }),
+    );
+  }
+
+  async settle(): Promise<void> {
+    await Promise.all(this.sending);
+  }
 }
 
 function finishTurn(

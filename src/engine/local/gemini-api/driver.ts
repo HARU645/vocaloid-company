@@ -26,6 +26,8 @@ export interface GeminiApiOptions {
 export class GeminiApiDriver implements WorkerDriver {
   readonly provider = GEMINI_API_PROVIDER;
   readonly liveSteer = false;
+  /** interaction을 만들 때와 끝날 때만 활동으로 친다. 20분이면 interaction 하나가 20분째 도는 것이다 */
+  readonly stallAfterMs = 20 * 60_000;
   private readonly fetchFn: typeof fetch;
   private readonly sleep: Sleep;
   private readonly env: NodeJS.ProcessEnv;

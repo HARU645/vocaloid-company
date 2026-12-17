@@ -24,6 +24,11 @@ export class StateWriter {
     }, 1000);
   }
 
+  /** 마지막으로 저장한 상태에 아직 모으고 있는 진행 상황을 얹은 것. */
+  current(): JobStateFile {
+    return { ...this.state, progress: this.latest ?? this.state.progress };
+  }
+
   /** 앞 쓰기가 성공한 뒤에만 그 값을 다음 쓰기의 바탕으로 삼는다. */
   update(patch: Partial<JobStateFile>): Promise<void> {
     if (this.stopped) return Promise.reject(new Error("턴이 끝나 상태를 저장할 수 없습니다."));

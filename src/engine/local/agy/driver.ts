@@ -39,6 +39,7 @@ export class AgyDriver implements WorkerDriver {
 
   readonly provider = GEMINI_PROVIDER;
   readonly liveSteer = false;
+  readonly stallAfterMs = 10 * 60_000;
   private readonly store: JobStore;
   private readonly versions: AgyVersions;
 

@@ -104,6 +104,7 @@ export function toStartInput(item: AssignItem, roles: RoleSet | null): StartJobI
     ...(thinking !== undefined ? { thinking } : {}),
     ...(mode !== undefined ? { mode } : {}),
     ...(role.systemPrompt !== "" ? { systemPrompt: role.systemPrompt } : {}),
+    role: role.name,
     ...title,
   };
 }

@@ -1,9 +1,13 @@
 // 맡긴 일 하나를 보고 다루는 도구.
 import * as z from "zod";
 import { approvalView } from "../approvals.js";
-import { NETWORK_OUTPUT } from "../instructions.js";
+import { HEALTH_OUTPUT, NETWORK_OUTPUT } from "../instructions.js";
 import { run } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
+
+export function toSeconds(ms: number | null): number | null {
+  return ms === null ? null : Math.round(ms / 1000);
+}
 
 const jobIdInput = z.object({
   job_id: z.string().min(1).describe("일을 맡길 때 받은 작업 ID"),
@@ -14,7 +18,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
     "status",
     {
       title: "작업 상태",
-      description: `작업 하나의 현재 상태를 확인한다. needs_permission이면 approvals에 답을 기다리는 요청이 있다. progress는 마지막 도구, 호출 수, 모델의 마지막 활동 시각이다. state가 running일 때 progress.phase가 queued면 앞 작업을 기다리는 중, waiting_api면 외부 API의 답을 기다리는 중, retrying이면 한도나 일시 오류 뒤 다시 하려고 기다리는 중이다(next_retry_at). requests, retries, last_http_status, last_ok_at, waited_s는 채우는 공급자만 있고 나머지는 null이다. edited에는 파일 도구로 고친 파일만 나온다. ${NETWORK_OUTPUT}`,
+      description: `작업 하나의 현재 상태를 확인한다. needs_permission이면 approvals에 답을 기다리는 요청이 있다. progress는 마지막 도구, 호출 수, 모델의 마지막 활동 시각이다. state가 running일 때 progress.phase가 queued면 앞 작업을 기다리는 중, waiting_api면 외부 API의 답을 기다리는 중, retrying이면 한도나 일시 오류 뒤 다시 하려고 기다리는 중이다(next_retry_at). requests, retries, last_http_status, last_ok_at, waited_s는 채우는 공급자만 있고 나머지는 null이다. edited에는 파일 도구로 고친 파일만 나온다. ${HEALTH_OUTPUT} ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -25,11 +29,19 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
           job_id: s.jobId,
           state: s.state,
           provider: s.provider,
+          role: s.role,
+          title: s.title,
           model: s.model,
           mode: s.mode,
           cwd: s.cwd,
           created_at: s.createdAt,
           updated_at: s.updatedAt,
+          turn_started_at: s.turnStartedAt,
+          elapsed_s: toSeconds(s.elapsedMs),
+          health: s.health,
+          stalled_at: s.stalledAt,
+          heartbeat_at: s.heartbeatAt,
+          typical_s: toSeconds(s.typicalMs),
           error: s.error,
           capabilities: { live_steer: s.capabilities.liveSteer, cancel: s.capabilities.cancel },
           network: s.network,

@@ -4,7 +4,14 @@ import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "nod
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import type { ApprovalAnswer, Grants, PendingApproval, Progress, Refusal } from "../types.js";
+import type {
+  ApprovalAnswer,
+  Grants,
+  JobNotice,
+  PendingApproval,
+  Progress,
+  Refusal,
+} from "../types.js";
 
 export const COMPANY_HOME_ENV = "VOCALOID_HOME";
 
@@ -25,6 +32,8 @@ export interface JobRecord {
   cwd: string;
   systemPrompt: string | null;
   title: string | null;
+  /** 역할로 맡긴 일의 역할 이름. M14 이전 작업에는 없다 */
+  role?: string | null;
   cliVersion: string | null;
   createdAt: string;
   /** 맡길 때 열어 준 것 */
@@ -63,6 +72,16 @@ export interface JobStateFile {
   droppedInstructions: number;
   /** 최근 턴 오류 5개. 다음 턴이 error를 덮어써도 원인을 볼 수 있게 남긴다. M13 이전 작업에는 없다 */
   errors?: { at: string; message: string }[];
+  /** 이 턴을 시작한 시각. 아래 넷은 M14 이전 작업에는 없다 */
+  turnStartedAt?: string;
+  /** 실행기 생존 신호. 턴 시작과 30초마다 쓴다 */
+  heartbeatAt?: string;
+  /** 이 턴에서 멈춤으로 판정한 시각 */
+  stalledAt?: string | null;
+  /** 이 턴에 알림으로 넘긴 이벤트 */
+  notified?: JobNotice["event"][];
+  /** 마지막으로 done이 된 턴의 길이 */
+  lastTurnMs?: number;
   updatedAt: string;
 }
 
