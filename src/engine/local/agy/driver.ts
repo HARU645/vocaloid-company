@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { isInside } from "../../../paths.js";
 import type { Grants, ModeCheck, TokenUsage } from "../../types.js";
 import { workerEnv } from "../cli-process.js";
+import { blockedReason } from "../cli-versions.js";
 import type { TurnInput, TurnOutcome, WorkerDriver } from "../driver.js";
 import { homeOverlapReason, movedReason, ownCode, unsafeWriteReason } from "../folders.js";
 import { JobStore } from "../job-store.js";
@@ -203,12 +204,10 @@ export class AgyDriver implements WorkerDriver {
         reason: `린이 쓸 전용 agy가 ${this.versions.dir}에 없습니다. PC의 저장소에서 npm run install:agy를 실행하세요.`,
       };
     }
-    const { version, blocked } = current;
-    if (blocked === undefined || this.options.ignoreBlock) return { ok: true, version };
-    return {
-      ok: false,
-      reason: `agy ${version}의 격리가 시험에서 풀려 린을 멈췄습니다(${blocked}). 이 일은 다른 공급자에게 맡기고 하루에게 알리세요.`,
-    };
+    const blocked = this.options.ignoreBlock ? null : blockedReason("agy", "린", current);
+    return blocked === null
+      ? { ok: true, version: current.version }
+      : { ok: false, reason: blocked };
   }
 
   /** 멈춘 버전이면 이어 하기도 막는다. */
