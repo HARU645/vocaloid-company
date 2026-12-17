@@ -1,4 +1,6 @@
 import {
+  type AnswerOutcome,
+  type ApprovalAnswer,
   type CancelOutcome,
   type Engine,
   EngineError,
@@ -8,6 +10,7 @@ import {
   type JobStatus,
   type ModeCheck,
   type NetworkGrant,
+  type PendingApproval,
   type StartJobInput,
 } from "../src/engine/types.js";
 
@@ -18,12 +21,14 @@ interface FakeJob {
   text: string | null;
   error: string | null;
   steers: string[];
+  approvals: PendingApproval[];
 }
 
 /** 테스트용 엔진. finish(), fail(), setState()로 일의 상태를 바꾼다. */
 export class FakeEngine implements Engine {
   readonly jobs = new Map<string, FakeJob>();
   readonly grantCalls: { jobId: string; grants: Grants; text: string }[] = [];
+  readonly answerCalls: { jobId: string; answer: ApprovalAnswer }[] = [];
   readonly providers = new Set(["codex", "claude", "antigravity"]);
   // 실제 어댑터의 chooseMode처럼, 역할에서 왔든 입력에서 왔든 위험 단계 모드는 start에서 거절한다.
   readonly dangerousModes = new Set(["full-access", "bypassPermissions"]);
@@ -49,6 +54,13 @@ export class FakeEngine implements Engine {
     this.get(jobId).state = state;
   }
 
+  /** 승인 요청을 걸어 needs_permission으로 만든다. */
+  ask(jobId: string, approvals: PendingApproval[]): void {
+    const job = this.get(jobId);
+    job.state = "needs_permission";
+    job.approvals = approvals;
+  }
+
   markLegacy(jobId: string): void {
     this.get(jobId).network = null;
   }
@@ -71,6 +83,7 @@ export class FakeEngine implements Engine {
       text: null,
       error: null,
       steers: [],
+      approvals: [],
     });
     return { jobId };
   }
@@ -105,6 +118,14 @@ export class FakeEngine implements Engine {
     return grants;
   }
 
+  async answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome> {
+    this.answerCalls.push({ jobId, answer });
+    const job = this.get(jobId);
+    job.approvals = job.approvals.filter(({ id }) => id !== answer.requestId);
+    if (job.approvals.length === 0) job.state = "running";
+    return { state: job.state, approvals: job.approvals };
+  }
+
   async cancel(jobId: string): Promise<CancelOutcome> {
     this.get(jobId).state = "cancelled";
     return { state: "cancelled", droppedInstructions: null };
@@ -124,6 +145,7 @@ export class FakeEngine implements Engine {
       createdAt: null,
       updatedAt: null,
       error: job.error,
+      approvals: job.state === "needs_permission" ? job.approvals : [],
       capabilities: { liveSteer: true, cancel: true },
       progress: null,
       refusals: null,

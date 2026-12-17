@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Grants, Progress, Refusal } from "../types.js";
+import type { ApprovalAnswer, Grants, PendingApproval, Progress, Refusal } from "../types.js";
 
 export const COMPANY_HOME_ENV = "VOCALOID_HOME";
 
@@ -34,15 +34,22 @@ export interface JobStateFile {
   grants: Grants;
   /** 지금까지 파일 도구로 고친 파일. M7 이전 작업에는 없다 */
   edited?: string[];
-  /** 마지막 턴이 가져간 inbox 파일 이름. done으로 옮기기 전에 죽어도 새 지시로 다시 읽지 않게 남긴다 */
+  /** 답을 기다리는 승인 요청. state는 running으로 두고, 밖에 보이는 needs_permission은 LocalEngine이 정한다. M9 이전 작업에는 없다 */
+  approvals?: PendingApproval[];
+  /**
+   * 마지막 턴이 가져간 inbox 파일 이름. done으로 옮기기 전에 죽어도 새 지시로 다시 읽지 않게 남긴다.
+   * 도는 중 지시는 CLI에 넘기기 전에 먼저 여기 적는다.
+   */
   taken: string[];
+  /** 앞 턴에 들어갔는지 모르는 지시. 다음 턴에 그 사실을 밝히고 다시 보낸다. M9 이전 작업에는 없다 */
+  uncertain?: string[];
   droppedInstructions: number;
   updatedAt: string;
 }
 
 export interface InboxEntry {
   name: string;
-  kind: "prompt" | "cancel";
+  kind: "prompt" | "cancel" | "answer";
 }
 
 export function resolveCompanyHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -103,6 +110,15 @@ export class JobStore {
 
   addCancel(jobId: string): Promise<string> {
     return this.add(jobId, "cancel", {});
+  }
+
+  /** 승인 요청에 대한 답. inbox 종류는 "answer"다. */
+  addAnswer(_jobId: string, _answer: ApprovalAnswer): Promise<string> {
+    throw new Error("구현되지 않음: JobStore.addAnswer");
+  }
+
+  readAnswer(_jobId: string, _name: string): Promise<ApprovalAnswer | null> {
+    throw new Error("구현되지 않음: JobStore.readAnswer");
   }
 
   async readPrompt(jobId: string, name: string): Promise<string> {

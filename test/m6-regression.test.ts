@@ -38,6 +38,7 @@ beforeEach(async () => {
   store = new JobStore(join(root, "company"));
   driver = {
     provider: "gemini",
+    liveSteer: false,
     check: async () => ({ ok: true, version: "1.5.0" }),
     checkMode: () => ({ ok: true, mode: "sandbox" }),
     checkWorkspace: async () => null,
@@ -289,6 +290,8 @@ describe("company home and workspace", () => {
       onProgress: vi.fn(),
       onConversation: vi.fn(),
       onRaw: vi.fn(),
+      requestApproval: vi.fn(),
+      onSteerable: vi.fn(),
     });
     expect(result.outcome).toBe("failed");
     expect(result.error).toContain(job.cwd);

@@ -40,10 +40,49 @@ export interface Progress {
   lastActivityAt: string | null;
 }
 
-/** 폴더 밖이라서 거절한 파일 요청 */
+/** 거절된 요청. target은 파일 경로(read, write), 명령(command), 도메인(network), 도구 이름(other)이다 */
 export interface Refusal {
-  kind: "read" | "write" | "other";
+  kind: "read" | "write" | "command" | "network" | "other";
   target: string;
+  /** 지휘자가 거절했거나 시한이 지난 승인 요청에만 있다 */
+  reason?: string;
+}
+
+/** 일꾼이 허락을 기다리는 일. 공급자마다 다른 모양은 드라이버가 이 형식으로 바꾼다. */
+export interface ApprovalRequest {
+  kind: "command" | "file_change";
+  /** 실행하려는 명령 전체. 자르지 않는다 */
+  command: string | null;
+  /** 명령을 실행할 폴더 */
+  cwd: string | null;
+  /** 고치려는 파일의 절대 경로 */
+  files: { path: string; change: "add" | "update" | "delete" }[];
+  /** 접속하려는 호스트. CLI가 알려 줄 때만 있다 */
+  host: string | null;
+  /** 일꾼이 밝힌 이유 */
+  reason: string | null;
+}
+
+export interface PendingApproval extends ApprovalRequest {
+  /** 이 요청 하나만 가리킨다. 턴이 바뀌어도 다시 쓰지 않는다 */
+  id: string;
+  requestedAt: string;
+  /** 이때까지 답이 없으면 거절한다 */
+  expiresAt: string;
+}
+
+export interface ApprovalAnswer {
+  requestId: string;
+  decision: "allow" | "deny";
+  /** 거절한 이유. 일꾼에게 전한다 */
+  reason: string | null;
+}
+
+export interface AnswerOutcome {
+  /** 답이 처리된 뒤의 상태 */
+  state: JobState;
+  /** 아직 답을 기다리는 나머지 요청 */
+  approvals: PendingApproval[];
 }
 
 /** 작업 폴더 밖으로 열어 준 것 */
@@ -62,6 +101,8 @@ export interface JobStatus {
   createdAt: string | null;
   updatedAt: string | null;
   error: string | null;
+  /** 답을 기다리는 승인 요청. state가 needs_permission이 아니면 빈 배열 */
+  approvals: PendingApproval[];
   capabilities: EngineCapabilities;
   /** 열어 준 도메인. null은 기록이 없는 일(M4 이전에 맡긴 일) */
   network: NetworkGrant | null;
@@ -102,6 +143,8 @@ export interface Engine {
   steer(jobId: string, text: string): Promise<{ delivery: SteerDelivery }>;
   /** 끝난 일에 폴더와 도메인을 더 열어 주고 같은 대화로 잇는다. 지금까지 열린 것 전체를 돌려준다. */
   grant(jobId: string, grants: Grants, text: string): Promise<Grants>;
+  /** 도는 일의 승인 요청 하나에 답한다. 허용은 그 요청에만 적용된다. 이미 끝난 요청이면 invalid_input */
+  answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome>;
   cancel(jobId: string): Promise<CancelOutcome>;
   status(jobId: string): Promise<JobStatus>;
   result(jobId: string): Promise<JobResult>;

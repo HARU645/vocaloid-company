@@ -210,6 +210,7 @@ describe("approval across turns", () => {
     store = new JobStore(companyHome);
     driver = {
       provider: "gemini",
+      liveSteer: false,
       check: async () => ({ ok: true, version: "1.5.0" }),
       checkMode: () => ({ ok: true, mode: "sandbox" }),
       checkWorkspace: async () => null,

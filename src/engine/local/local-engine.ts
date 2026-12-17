@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { assertDirectory } from "../cwd.js";
 import { mergeGrants } from "../grants.js";
 import {
+  type AnswerOutcome,
+  type ApprovalAnswer,
   type CancelOutcome,
   type Engine,
   EngineError,
@@ -122,6 +124,10 @@ export class LocalEngine implements Engine {
     return merged;
   }
 
+  async answer(_jobId: string, _answer: ApprovalAnswer): Promise<AnswerOutcome> {
+    throw new Error("구현되지 않음: LocalEngine.answer");
+  }
+
   async cancel(jobId: string): Promise<CancelOutcome> {
     const before = await this.read(jobId);
     if (before.state.state !== "running") {
@@ -150,7 +156,11 @@ export class LocalEngine implements Engine {
       createdAt: job.createdAt,
       updatedAt: state.updatedAt,
       error: state.error,
-      capabilities: { liveSteer: false, cancel: true },
+      approvals: state.approvals ?? [],
+      capabilities: {
+        liveSteer: this.drivers.find((d) => d.provider === job.provider)?.liveSteer ?? false,
+        cancel: true,
+      },
       network: { domains: state.grants.domains },
       progress: state.progress,
       refusals: state.refusals,

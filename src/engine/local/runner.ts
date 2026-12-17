@@ -8,11 +8,14 @@ import { acquireLock } from "./lock.js";
 export const INTERRUPTED_MESSAGE =
   "PC가 꺼졌거나 실행기가 멈췄습니다. 작업 폴더의 변경을 확인한 뒤 steer로 이어서 시키세요.";
 
-const CANCEL_POLL_MS = 300;
+const POLL_MS = 300;
 const PROGRESS_WRITE_MS = 1000;
 
 export interface RunnerOptions {
-  cancelPollMs?: number;
+  /** inbox를 들여다보는 간격 */
+  pollMs?: number;
+  /** 승인 요청에 답이 없을 때 거절하기까지의 시간. 생략하면 1시간 */
+  approvalTimeoutMs?: number;
 }
 
 export async function runJob(
@@ -93,7 +96,7 @@ async function runNextTurn(
   await store.writeState(job.id, state);
 
   const controller = new AbortController();
-  const watcher = watchCancel(store, job.id, prompts, controller, options.cancelPollMs);
+  const watcher = watchCancel(store, job.id, prompts, controller, options.pollMs);
   const progress = progressWriter(store, job.id, state);
   let events: Promise<void> = Promise.resolve();
   let final: JobStateFile;
@@ -106,6 +109,11 @@ async function runNextTurn(
       conversationId: state.conversationId,
       grants: state.grants,
       signal: controller.signal,
+      // 승인과 도는 중 지시는 ApprovalDesk와 InboxWatcher를 연결하면 열린다(docs/m9-spec.md 4절).
+      requestApproval: () => {
+        throw new Error("구현되지 않음: 승인 요청");
+      },
+      onSteerable: () => undefined,
       onProgress: progress.push,
       onConversation: (id) => {
         state.conversationId = id;
@@ -184,7 +192,7 @@ function watchCancel(
   jobId: string,
   taken: readonly string[],
   controller: AbortController,
-  pollMs = CANCEL_POLL_MS,
+  pollMs = POLL_MS,
 ): { stop(): void } {
   const newest = taken.at(-1) ?? "";
   const timer = setInterval(() => {

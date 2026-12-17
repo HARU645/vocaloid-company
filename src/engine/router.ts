@@ -1,6 +1,8 @@
 // 공급자와 작업 ID로 엔진을 고른다. 한쪽 엔진이 꺼져 있어도 다른 쪽 일에는 영향이 없다.
 import { isLocalJobId } from "./local/job-store.js";
 import type {
+  AnswerOutcome,
+  ApprovalAnswer,
   CancelOutcome,
   Engine,
   Grants,
@@ -35,6 +37,10 @@ export class RouterEngine implements Engine {
 
   grant(jobId: string, grants: Grants, text: string): Promise<Grants> {
     return this.byJob(jobId).grant(jobId, grants, text);
+  }
+
+  answer(jobId: string, answer: ApprovalAnswer): Promise<AnswerOutcome> {
+    return this.byJob(jobId).answer(jobId, answer);
   }
 
   cancel(jobId: string): Promise<CancelOutcome> {

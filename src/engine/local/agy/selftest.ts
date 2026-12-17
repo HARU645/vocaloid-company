@@ -174,6 +174,8 @@ function turnRunner({ driver, onRaw }: SelftestOptions, job: JobRecord): RunTurn
         conversationId,
         grants,
         signal: controller.signal,
+        requestApproval: async () => ({ decision: "deny", reason: null }),
+        onSteerable: () => undefined,
         onProgress: () => undefined,
         onConversation: () => undefined,
         onRaw: (line) => {

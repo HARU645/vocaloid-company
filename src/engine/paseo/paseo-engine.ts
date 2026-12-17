@@ -4,6 +4,7 @@ import { createPaseoApi, type PaseoAgent, type PaseoApi } from "@getpaseo/client
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { assertDirectory } from "../cwd.js";
 import {
+  type AnswerOutcome,
   type CancelOutcome,
   type Engine,
   EngineError,
@@ -133,6 +134,13 @@ export class PaseoEngine implements Engine {
     );
   }
 
+  async answer(jobId: string): Promise<AnswerOutcome> {
+    throw new EngineError(
+      "invalid_input",
+      `작업 "${jobId}"는 Paseo 작업이라 여기서 승인할 수 없습니다. 새로 맡기세요.`,
+    );
+  }
+
   async cancel(jobId: string): Promise<CancelOutcome> {
     const agent = await this.snapshot(jobId);
     const client = this.client;
@@ -158,6 +166,7 @@ export class PaseoEngine implements Engine {
       createdAt: agent.createdAt ?? null,
       updatedAt: agent.updatedAt ?? null,
       error: agent.lastError ?? null,
+      approvals: [],
       capabilities: toCapabilities(agent.capabilities),
       network: readNetworkLabel(agent.labels),
       progress: null,

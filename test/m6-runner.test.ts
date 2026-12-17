@@ -35,7 +35,7 @@ let runners: Promise<void>[];
 let release: ReturnType<typeof gate>;
 
 function run(id: string) {
-  return runJob(store, id, [driver], { cancelPollMs: 10 });
+  return runJob(store, id, [driver], { pollMs: 10 });
 }
 
 function server(spawnRunner: (id: string) => void, jobs = store) {
@@ -59,6 +59,7 @@ beforeEach(async () => {
   release = gate();
   driver = {
     provider: "gemini",
+    liveSteer: false,
     check: async () => ({ ok: true, version: "1.5.0" }),
     checkMode: () => ({ ok: true, mode: "sandbox" }),
     checkWorkspace: async () => null,
