@@ -1,6 +1,7 @@
 // 린(Gemini) 드라이버. 전용 agy를 턴마다 새로 띄운다.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,7 @@ import {
   resolveModel,
 } from "./protocol.js";
 import { AgyVersions, type CurrentVersion } from "./versions.js";
-import { prepareWorkerHome } from "./worker-home.js";
+import { ownOutputDir, prepareWorkerHome } from "./worker-home.js";
 import { findExecutableConfig, findGitDirs, holdConfigDirs } from "./workspace.js";
 
 export const GEMINI_PROVIDER = "gemini";
@@ -95,6 +96,11 @@ export class AgyDriver implements WorkerDriver {
     const turn = randomUUID();
     const refusalsFile = join(this.store.dir(job.id), `refusals-${turn}.jsonl`);
     const editsFile = join(this.store.dir(job.id), `edits-${turn}.jsonl`);
+    const ownOutputFile = join(this.store.dir(job.id), `own-output-${turn}.txt`);
+    // 훅은 도구 호출 때마다 읽는다. agy는 첫 도구 호출 전에 대화 ID를 알린다(실측).
+    const openOwnOutput = (conversationId: string) =>
+      writeFileSync(ownOutputFile, ownOutputDir(home, conversationId));
+    if (input.conversationId !== null) openOwnOutput(input.conversationId);
 
     const settings = buildSettings(job.cwd, grants, await protectedPaths(job.cwd, grants));
     const model = resolveModel(job.model, job.thinking);
@@ -117,6 +123,7 @@ export class AgyDriver implements WorkerDriver {
             VC_GRANTS: JSON.stringify({ folders: grants.folders }),
             VC_REFUSALS: refusalsFile,
             VC_EDITS: editsFile,
+            VC_OWN_OUTPUT: ownOutputFile,
           }),
         });
         // agy만 꺼도 agy가 띄운 명령이 함께 꺼진다(실측).
@@ -135,6 +142,7 @@ export class AgyDriver implements WorkerDriver {
           const known = output.conversationId;
           output.push(line);
           if (output.conversationId !== null && output.conversationId !== known) {
+            openOwnOutput(output.conversationId);
             input.onConversation(output.conversationId);
           }
           input.onProgress(output.progress);
