@@ -118,3 +118,10 @@
 - 구독 한도의 남은 양(Gemini `/usage`, Claude 5시간 한도) 읽기. 토큰 수만 센다.
 - MCP tasks(2026-07-28 판의 비동기 작업). claude.ai는 지원하지만 ChatGPT는 문서에 없다. 실측이 필요해 다음 후보로 남긴다.
 - 진행 알림, 응답 줄이기.
+
+## 결과(2026-12-17)
+
+- 구현은 engineer(Codex gpt-6.3-astra), 테스트는 GPT(gpt-6.3-astra)와 Gemini(gemini-4-neon)가 명세만 보고 따로 썼다(`test/m10.gpt.test.ts` 56개, `test/m10.gemini.test.ts` 75개). 지휘자가 기존 테스트의 가짜 드라이버와 도구 목록을 맞췄다. `npm run check` 통과(1020개).
+- 결함 24개를 하나씩 넣어 두 테스트를 돌렸다. 둘 다 23개를 잡았다. 둘 다 놓친 것은 요청별 `_meta` 읽기를 뺀 것인데, SDK가 `getClientVersion()`을 요청마다 채워 동작이 같다.
+- 새 코드로 띄운 stdio 서버에 이름 `claude-code`로 붙으면 `wait`의 `timeout_seconds`가 200이었다. `usage`로 린 31건의 합계가 따로 센 값과 같았다(engineer 확인).
+- 남은 확인: 배포 뒤 claude.ai와 ChatGPT에서의 `timeout_seconds`.
