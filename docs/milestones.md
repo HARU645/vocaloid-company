@@ -15,7 +15,7 @@
 | M8 | 완료 (2026-12-17) | 린의 CLI 자동 업데이트 (`docs/m8-spec.md`) |
 | M9 | 완료 (2026-12-17) | Codex와 Claude를 자체 엔진으로 옮기고 Paseo 제거 (`docs/m9-spec.md`) |
 | M10 | 완료 (2026-12-17) | 앱별 대기 상한, 일꾼 사용량 도구, tester를 Gemini로 (`docs/m10-spec.md`) |
-| M11 | 진행 중 | 유튜브 영상 분석 일꾼 `gemini-api` (`docs/m11-spec.md`) |
+| M11 | 완료·배포 | 유튜브 영상 분석 일꾼 `gemini-api` (`docs/m11-spec.md`) |
 | 후보 | 미정 | Codex와 Claude CLI의 자동 업데이트, 일꾼 진행 화면 |
 
 ## M1. 엔진 인터페이스와 일 하나 맡기기
