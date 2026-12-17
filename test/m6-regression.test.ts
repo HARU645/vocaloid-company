@@ -128,7 +128,8 @@ describe("job removal", () => {
 describe("runner recovery", () => {
   it("persists onConversation before the progress timer and resumes after a crash", async () => {
     const id = await start();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // 가짜 시계가 멈춰 있으면 Windows의 파일 재시도(setTimeout)도 멈춘다.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     let release!: () => void;
     const paused = new Promise<void>((resolve) => {
       release = resolve;
