@@ -206,6 +206,7 @@ export class LocalEngine implements Engine {
       role,
       title: job.title,
       model: job.model,
+      cliVersion: job.cliVersion ?? null,
       mode: job.mode,
       cwd: job.cwd,
       createdAt: job.createdAt,

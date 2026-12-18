@@ -155,6 +155,7 @@ export class FakeEngine implements Engine {
       state: job.state,
       provider: job.input.provider,
       model: job.input.model ?? null,
+      cliVersion: null,
       mode: job.input.mode ?? null,
       cwd: job.input.cwd,
       network: job.input.network,

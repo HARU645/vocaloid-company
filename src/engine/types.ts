@@ -143,6 +143,8 @@ export interface JobStatus {
   role: string | null;
   title: string | null;
   model: string | null;
+  /** 일을 시작할 때의 일꾼 CLI 버전. 모르면 null */
+  cliVersion: string | null;
   mode: string | null;
   cwd: string | null;
   createdAt: string | null;

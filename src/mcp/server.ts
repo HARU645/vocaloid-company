@@ -5,6 +5,7 @@ import type { Engine } from "../engine/types.js";
 import { createGitRunner } from "../git/run-git.js";
 import { SnapshotStore } from "../git/snapshots.js";
 import { NoticeStore } from "../notices.js";
+import { RecordBook } from "../records/book.js";
 import { resolveRolesDir } from "../roles/roles.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { registerApproveTools } from "./tools/approve.js";
@@ -12,6 +13,7 @@ import { registerAssignTools } from "./tools/assign.js";
 import type { ToolContext } from "./tools/context.js";
 import { registerGitTools } from "./tools/git.js";
 import { registerJobTools } from "./tools/job.js";
+import { registerRecordTools } from "./tools/records.js";
 import { registerRoleTools } from "./tools/roles.js";
 import { registerUpdateTools } from "./tools/updates.js";
 import { registerUsageTools } from "./tools/usage.js";
@@ -50,6 +52,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     }),
     snapshots: new SnapshotStore(companyHome),
     notices: new NoticeStore(companyHome),
+    records: new RecordBook(companyHome),
   };
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -64,6 +67,7 @@ export function createServer(engine: Engine, options: ServerOptions = {}): McpSe
     registerJobTools,
     registerApproveTools,
     registerGitTools,
+    registerRecordTools,
   ]) {
     register(server, context);
   }
