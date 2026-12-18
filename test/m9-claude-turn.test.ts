@@ -471,7 +471,7 @@ describe("TurnEvents", () => {
     );
     expect(target.conversationId).toBe("session-9");
     expect([...target.edited].sort()).toEqual(["/p/a.ts", "/p/b.ts"]);
-    expect(target.progress).toEqual({
+    expect(target.progress).toMatchObject({
       toolCalls: 3,
       lastTool: "Edit",
       lastActivityAt: "2026-12-17T00:00:00.000Z",

@@ -57,6 +57,17 @@ export interface Progress {
   nextRetryAt?: string | null;
   /** 이 턴에 다시 하려고 기다린 시간의 합 */
   waitedMs?: number;
+  /** 이 턴의 최근 도구 호출. 오래된 것부터 최대 5개 */
+  recent?: Step[];
+  /** 모델이 이 턴에 마지막으로 쓴 글(300자까지) */
+  message?: string | null;
+}
+
+/** 도구 호출 하나. target은 명령이나 경로처럼 무엇에 대한 호출인지(120자까지) */
+export interface Step {
+  tool: string;
+  target: string | null;
+  at: string;
 }
 
 /** 거절된 요청. target은 파일 경로(read, write), 명령(command), 도메인(network), 도구 이름(other)이다 */

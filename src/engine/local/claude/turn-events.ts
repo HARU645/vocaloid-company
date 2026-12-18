@@ -1,13 +1,32 @@
 // SDK가 준 메시지를 모아 진행 상황, 고친 파일, 결과로 바꾸고 입력을 언제 닫을지 정한다. 프로세스를 모르는 순수한 기록이다.
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Progress } from "../../types.js";
+import { addStep, clip, MESSAGE_CHARS, pickTarget } from "../activity.js";
 import { TurnTiming } from "./turn-timing.js";
 
 export type ClaudeResult = { ok: true; text: string } | { ok: false; error: string; text?: string };
 
+const TARGET_KEYS = [
+  "command",
+  "file_path",
+  "notebook_path",
+  "path",
+  "url",
+  "query",
+  "pattern",
+  "description",
+  "skill",
+] as const;
+
 export class TurnEvents {
   conversationId: string | null = null;
-  progress: Progress = { lastTool: null, toolCalls: 0, lastActivityAt: null };
+  progress: Progress = {
+    lastTool: null,
+    toolCalls: 0,
+    lastActivityAt: null,
+    recent: [],
+    message: null,
+  };
   readonly edited = new Set<string>();
 
   private main: ClaudeResult | null = null;
@@ -43,7 +62,15 @@ export class TurnEvents {
           if (block.type === "tool_use") {
             this.progress.lastTool = block.name;
             this.progress.toolCalls++;
+            this.progress.recent = addStep(this.progress.recent, {
+              tool: block.name,
+              target: pickTarget(block.input, TARGET_KEYS),
+              at: now,
+            });
           }
+          if (block.type === "text" && message.parent_tool_use_id === null)
+            this.progress.message =
+              clip(block.text, MESSAGE_CHARS) ?? this.progress.message ?? null;
         }
         break;
       case "user": {

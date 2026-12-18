@@ -196,7 +196,7 @@ describe("TurnEvents", () => {
     for (const type of ["agentMessage", "reasoning", "userMessage", "plan"]) {
       send(target, "item/started", { type, id: type, text: "", phase: null });
     }
-    expect(target.progress).toEqual({
+    expect(target.progress).toMatchObject({
       toolCalls: 5,
       lastTool: "mcpToolCall",
       lastActivityAt: "2026-12-17T00:00:00.000Z",

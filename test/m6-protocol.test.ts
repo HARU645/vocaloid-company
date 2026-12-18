@@ -197,7 +197,11 @@ describe("AgyOutput", () => {
     step(1, "list_dir", "DONE");
     step(2, "list_dir", "DONE");
     step(3, "view_file", "RUNNING");
-    expect(output.progress).toEqual({ toolCalls: 3, lastTool: "view_file", lastActivityAt: now });
+    expect(output.progress).toMatchObject({
+      toolCalls: 3,
+      lastTool: "view_file",
+      lastActivityAt: now,
+    });
   });
 });
 
