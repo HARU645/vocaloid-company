@@ -110,7 +110,7 @@
 | 열쇠 칸 | `provider`, `model`, `cli_version`, `role` 중 `group_by`에 해당하는 것 |
 | `grades` | `{A, B, C, F}` 외부 판정 수(일 단위) |
 | `graded` | 외부 판정이 있는 일 수 |
-| `unevaluated` | 남아 있는 작업 중 `done`이나 `failed`로 끝났고 외부 판정이 없는 일 수 |
+| `unevaluated` | `knownJobs`의 작업(지운 작업의 요약 포함) 중 `done`이나 `failed`로 끝났고 외부 판정이 없는 일 수 |
 | `adopted` | 채택 기록이 있는 일 수 |
 | `self_grades` | `{A, B, C, F}` 자기평가 수 |
 | `line` | 아래 형식의 한 줄 |
