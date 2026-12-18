@@ -1,6 +1,7 @@
 // agy에 넘기는 설정과 인수, agy 출력의 해석. 프로세스를 띄우지 않는 순수 함수만 둔다.
 import * as z from "zod";
 import type { Grants, Progress, Refusal, TokenUsage } from "../../types.js";
+import { addStep, MESSAGE_CHARS, pickTarget, clip as shorten } from "../activity.js";
 import { parseEvent } from "../driver.js";
 import { AGENT_NAME } from "./worker-home.js";
 import { CONFIG_DIRS } from "./workspace.js";
@@ -99,6 +100,8 @@ interface AgyEvent {
     state?: string;
     step_type?: string;
     tool_name?: string;
+    tool_info?: { name?: string; parameters?: unknown };
+    text_delta?: string;
   };
   result?: {
     conversation_id?: string;
@@ -108,13 +111,23 @@ interface AgyEvent {
   };
 }
 
+const TARGET_KEYS = ["CommandLine", "Path", "AbsolutePath", "Url", "Query"] as const;
+
 /** 출력을 한 줄씩 받아 진행 상황과 결과를 모은다. */
 export class AgyOutput {
   conversationId: string | null = null;
-  progress: Progress = { lastTool: null, toolCalls: 0, lastActivityAt: null };
+  progress: Progress = {
+    lastTool: null,
+    toolCalls: 0,
+    lastActivityAt: null,
+    recent: [],
+    message: null,
+  };
   private result: NonNullable<AgyEvent["result"]> | null = null;
   private broken = 0;
   private readonly seenTools = new Set<number>();
+  /** 지금 모으는 모델 글의 단계와 글. 상한보다 조금 더 모아 두면 줄이기에 충분하다 */
+  private text = { step: -1, raw: "" };
 
   constructor(private readonly now: () => string = () => new Date().toISOString()) {}
 
@@ -131,12 +144,26 @@ export class AgyOutput {
     this.conversationId ??=
       event.conversation_id ?? step?.conversation_id ?? event.result?.conversation_id ?? null;
     if (event.event === "result" && event.result) this.result = event.result;
-    const progress = { ...this.progress, lastActivityAt: this.now() };
+    const at = this.now();
+    const progress = { ...this.progress, lastActivityAt: at };
     if (step?.step_type === "tool") {
       progress.lastTool = step.tool_name ?? progress.lastTool;
       // 도구 호출 하나가 ACTIVE와 DONE으로 여러 번 나온다.
+      const first = step.step_index === undefined || !this.seenTools.has(step.step_index);
       if (step.step_index !== undefined) this.seenTools.add(step.step_index);
       progress.toolCalls = this.seenTools.size;
+      if (first)
+        progress.recent = addStep(progress.recent, {
+          tool: step.tool_name ?? step.tool_info?.name ?? "tool",
+          target: pickTarget(step.tool_info?.parameters, TARGET_KEYS),
+          at,
+        });
+    }
+    if (step?.step_type === "agent_response" && typeof step.text_delta === "string") {
+      const index = step.step_index ?? this.text.step;
+      if (index !== this.text.step) this.text = { step: index, raw: "" };
+      if (this.text.raw.length <= MESSAGE_CHARS * 2) this.text.raw += step.text_delta;
+      progress.message = shorten(this.text.raw, MESSAGE_CHARS);
     }
     this.progress = progress;
   }

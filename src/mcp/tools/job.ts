@@ -18,7 +18,7 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
     "status",
     {
       title: "작업 상태",
-      description: `작업 하나의 현재 상태를 확인한다. needs_permission이면 approvals에 답을 기다리는 요청이 있다. progress는 마지막 도구, 호출 수, 모델의 마지막 활동 시각이다. state가 running일 때 progress.phase가 queued면 앞 작업을 기다리는 중, waiting_api면 외부 API의 답을 기다리는 중, retrying이면 한도나 일시 오류 뒤 다시 하려고 기다리는 중이다(next_retry_at). requests, retries, last_http_status, last_ok_at, waited_s는 채우는 공급자만 있고 나머지는 null이다. edited에는 파일 도구로 고친 파일만 나온다. ${HEALTH_OUTPUT} ${NETWORK_OUTPUT}`,
+      description: `작업 하나의 현재 상태를 확인한다. needs_permission이면 approvals에 답을 기다리는 요청이 있다. progress는 마지막 도구, 호출 수, 모델의 마지막 활동 시각이다. progress.recent는 이 턴의 최근 도구 호출 5개(tool, target은 명령이나 경로 120자, at), progress.message는 모델이 마지막으로 쓴 글 300자다. 채우지 않는 공급자는 null이다. state가 running일 때 progress.phase가 queued면 앞 작업을 기다리는 중, waiting_api면 외부 API의 답을 기다리는 중, retrying이면 한도나 일시 오류 뒤 다시 하려고 기다리는 중이다(next_retry_at). requests, retries, last_http_status, last_ok_at, waited_s는 채우는 공급자만 있고 나머지는 null이다. edited에는 파일 도구로 고친 파일만 나온다. ${HEALTH_OUTPUT} ${NETWORK_OUTPUT}`,
       inputSchema: jobIdInput,
       annotations: { readOnlyHint: true },
     },
@@ -59,6 +59,8 @@ export const registerJobTools: RegisterTools = (server, { engine }) => {
             next_retry_at: s.progress.nextRetryAt ?? null,
             waited_s:
               s.progress.waitedMs === undefined ? null : Math.round(s.progress.waitedMs / 1000),
+            recent: s.progress.recent ?? null,
+            message: s.progress.message ?? null,
           },
           refusals: s.refusals,
           grants: s.grants,

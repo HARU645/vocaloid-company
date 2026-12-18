@@ -1,5 +1,6 @@
 // app-server의 알림을 모아 진행 상황, 고친 파일, 턴의 결과로 바꾼다. 프로세스를 모르는 순수한 기록이다.
 import type { Progress } from "../../types.js";
+import { addStep, clip, MESSAGE_CHARS, pickTarget, TARGET_CHARS } from "../activity.js";
 import { changedFiles } from "./approvals.js";
 import {
   agentMessage,
@@ -29,8 +30,46 @@ function failure(error: Turn["error"]): string {
   }
 }
 
+const strings = (list: unknown, key: string): string[] =>
+  Array.isArray(list)
+    ? list.flatMap((entry) => {
+        const value = (entry as Record<string, unknown> | null)?.[key];
+        return typeof value === "string" && value.trim() !== "" ? [value] : [];
+      })
+    : [];
+
+const field = (item: Record<string, unknown>, key: string): string | null =>
+  typeof item[key] === "string" ? clip(item[key], TARGET_CHARS) : null;
+
+/** 무엇에 대한 호출인지. commandActions는 셸 포장(pwsh.exe -Command)을 벗긴 명령이다 */
+function target(item: Record<string, unknown>): string | null {
+  switch (item.type) {
+    case "commandExecution": {
+      const actions = strings(item.commandActions, "command");
+      return actions.length > 0 ? clip(actions.join(" && "), TARGET_CHARS) : field(item, "command");
+    }
+    case "fileChange":
+      return clip(strings(item.changes, "path").join(", "), TARGET_CHARS);
+    case "imageView":
+      return field(item, "path");
+    case "webSearch":
+      return field(item, "query");
+    default: {
+      // 항목 자체의 칸(type, id, status)은 인자가 아니다.
+      const { type: _type, id: _id, status: _status, ...args } = item;
+      return pickTarget(args, []);
+    }
+  }
+}
+
 export class TurnEvents {
-  progress: Progress = { lastTool: null, toolCalls: 0, lastActivityAt: null };
+  progress: Progress = {
+    lastTool: null,
+    toolCalls: 0,
+    lastActivityAt: null,
+    recent: [],
+    message: null,
+  };
   /** 성공한 fileChange의 절대 경로. 하위 에이전트가 고친 것도 들어간다 */
   readonly edited = new Set<string>();
   /** 우리 턴이 끝나면 채워진다 */
@@ -57,10 +96,15 @@ export class TurnEvents {
     const { item } = event;
     const started = method === "item/started";
     const tool = started && (tools.has(item.type) || item.type.endsWith("ToolCall"));
+    const at = this.now();
     this.progress = {
-      lastActivityAt: this.now(),
+      ...this.progress,
+      lastActivityAt: at,
       lastTool: tool ? item.type : this.progress.lastTool,
       toolCalls: this.progress.toolCalls + (tool ? 1 : 0),
+      ...(tool && {
+        recent: addStep(this.progress.recent, { tool: item.type, target: target(item), at }),
+      }),
     };
     if (item.type === "fileChange") {
       const files = fileChanges.safeParse(item.changes).data;
@@ -74,6 +118,8 @@ export class TurnEvents {
       const msg = agentMessage.safeParse(item).data;
       if (msg?.phase === "final_answer") this.final = msg.text;
       if (msg && msg.phase == null) this.fallback = msg.text;
+      if (msg && msg.phase !== "final_answer")
+        this.progress = { ...this.progress, message: clip(msg.text, MESSAGE_CHARS) };
     }
   }
 

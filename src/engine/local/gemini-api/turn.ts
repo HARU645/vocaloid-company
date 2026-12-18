@@ -45,7 +45,7 @@ type Attempt =
   | { kind: "cancelled" };
 
 export class GeminiTurn {
-  private readonly progress: Required<Progress>;
+  private readonly progress: Required<Omit<Progress, "recent" | "message">>;
   private readonly client: InteractionsClient;
   private readonly signal: AbortSignal;
 
