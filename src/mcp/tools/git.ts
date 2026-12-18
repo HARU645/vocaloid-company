@@ -6,6 +6,8 @@ import { commitFiles } from "../../git/commit.js";
 import { pushBranch } from "../../git/push.js";
 import { openRepository, type Repository } from "../../git/repository.js";
 import { MAX_DIFF_CHARS, MAX_FILES, readDiffPage, reviewChanges } from "../../git/review.js";
+import type { RecordBook } from "../../records/book.js";
+import { jobSnapshot } from "../../records/summary.js";
 import { errorPayload, run, ToolError } from "../tool-result.js";
 import type { RegisterTools } from "./context.js";
 
@@ -43,11 +45,35 @@ async function resolveFolder(
   return { cwd: status.cwd, edited: status.edited };
 }
 
+/** 커밋은 이미 됐으므로 기록 실패는 이유만 돌려준다. */
+async function recordAdoption(
+  engine: Engine,
+  records: RecordBook,
+  jobId: string,
+  commit: string,
+  files: number,
+): Promise<string | null> {
+  try {
+    const status = await engine.status(jobId);
+    await records.append({
+      type: "adopted",
+      job_id: jobId,
+      commit,
+      files,
+      at: new Date().toISOString(),
+      job: jobSnapshot(status),
+    });
+    return null;
+  } catch (error) {
+    return `채택 기록을 남기지 못했습니다: ${error instanceof Error ? error.message : String(error)}. 커밋은 됐으니 그대로 진행하세요.`;
+  }
+}
+
 function describeRepository(repo: Repository) {
   return { root: repo.root, branch: repo.branch, head: repo.head };
 }
 
-export const registerGitTools: RegisterTools = (server, { engine, git, snapshots }) => {
+export const registerGitTools: RegisterTools = (server, { engine, git, snapshots, records }) => {
   server.registerTool(
     "changes",
     {
@@ -124,7 +150,7 @@ export const registerGitTools: RegisterTools = (server, { engine, git, snapshots
     {
       title: "커밋과 push",
       description:
-        "changes로 본 파일 중 files에 적은 것만 지금 브랜치에 커밋한다. changes를 본 뒤 커밋이나 고른 파일이 바뀌었으면 snapshot_changed로 거절하므로 changes부터 다시 부른다. 미리 스테이징된 다른 파일은 건드리지 않는다. 저장소의 git 훅은 돌지 않으므로 검사는 커밋 전에 일꾼에게 시킨다. push가 true면 커밋한 뒤 지금 브랜치를 같은 이름으로 원격에 올린다. 강제 push는 없다. 커밋은 됐는데 push만 실패하면 push_error에 이유가 나온다. 이때나 이미 한 커밋을 올릴 때는 files 없이 push만 true로 부른다. 올리면 바로 배포되는 저장소는 push하기 전에 하루에게 묻는다.",
+        "changes로 본 파일 중 files에 적은 것만 지금 브랜치에 커밋한다. changes를 본 뒤 커밋이나 고른 파일이 바뀌었으면 snapshot_changed로 거절하므로 changes부터 다시 부른다. 미리 스테이징된 다른 파일은 건드리지 않는다. 저장소의 git 훅은 돌지 않으므로 검사는 커밋 전에 일꾼에게 시킨다. push가 true면 커밋한 뒤 지금 브랜치를 같은 이름으로 원격에 올린다. 강제 push는 없다. 커밋은 됐는데 push만 실패하면 push_error에 이유가 나온다. 이때나 이미 한 커밋을 올릴 때는 files 없이 push만 true로 부른다. 올리면 바로 배포되는 저장소는 push하기 전에 하루에게 묻는다. job_id로 커밋하면 그 일의 채택이 인사 기록부에 남는다.",
       inputSchema: z.object({
         ...folderShape,
         files: z
@@ -165,7 +191,16 @@ export const registerGitTools: RegisterTools = (server, { engine, git, snapshots
           };
         }
         const done = await commitFiles(repo, await snapshots.load(snapshot), files, message);
-        const result = { ...describeRepository(repo), head: done.commit, ...done };
+        const recordError =
+          job_id === undefined
+            ? null
+            : await recordAdoption(engine, records, job_id, done.commit, done.files.length);
+        const result = {
+          ...describeRepository(repo),
+          head: done.commit,
+          ...done,
+          ...(recordError && { record_error: recordError }),
+        };
         if (!push) return { ...result, push: null };
         try {
           return { ...result, push: await pushBranch(repo) };

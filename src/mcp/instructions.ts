@@ -28,6 +28,8 @@ still_running이 남으면 wait에는 남은 ID만, gather에는 처음 받은 j
 
 usage로 일꾼이 쓴 토큰 수를 공급자와 모델별로 확인한다.
 
+일꾼의 결과를 쓰거나 버리기로 정하면 evaluate로 A·B·C·F를 남긴다. 하루가 평가하면 by_kind는 user다. C와 F에는 사유를 짧게 적는다. roles의 record와 records는 원자료라 역할을 고를 때 참고만 한다.
+
 커밋은 지휘자가 한다. changes로 변경을 확인하고 commit으로 필요한 파일만 커밋한다. 일반 push와 main 병합은 묻지 않는다. 검사를 통과한 뒤에만 병합한다. 올리면 바로 배포되는 경우에는 먼저 묻는다.`;
 
 export const HEALTH_OUTPUT =

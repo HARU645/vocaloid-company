@@ -143,6 +143,8 @@ export interface JobStatus {
   role: string | null;
   title: string | null;
   model: string | null;
+  /** 일을 시작할 때의 일꾼 CLI 버전. 모르면 null */
+  cliVersion: string | null;
   mode: string | null;
   cwd: string | null;
   createdAt: string | null;
@@ -169,6 +171,12 @@ export interface JobStatus {
   /** 같은 공급자와 역할의 최근 완료 턴 길이 중앙값. 기록이 적으면 null. 추정치다 */
   typicalMs: number | null;
 }
+
+/** 기록부가 세는 데 쓰는 작업 정보. 지운 작업도 이 모양으로 남는다 */
+export type JobFacts = Pick<
+  JobStatus,
+  "jobId" | "provider" | "model" | "cliVersion" | "role" | "title" | "updatedAt"
+> & { state: JobStatus["state"] };
 
 export interface JobResult {
   jobId: string;
@@ -231,6 +239,8 @@ export interface Engine {
   /** 도는 일, 승인을 기다리는 일, since 이후 상태가 바뀐 일 */
   recent(since: Date): Promise<JobStatus[]>;
   result(jobId: string): Promise<JobResult>;
+  /** 오래돼 작업 폴더를 지운 일의 요약. status와 recent로는 더 보이지 않는다 */
+  archived(): Promise<JobFacts[]>;
 }
 
 export type EngineErrorCode = "engine_unavailable" | "job_not_found" | "invalid_input";

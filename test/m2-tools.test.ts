@@ -40,7 +40,11 @@ describe("roles", () => {
     await role("typo", "modle: typo\n");
     const { isError, data } = await call("roles", {});
     expect(isError).toBe(false);
-    const common = { provider: "claude", when_to_use: "Review code" };
+    const common = {
+      provider: "claude",
+      when_to_use: "Review code",
+      record: expect.any(String),
+    };
     expect(data?.dir).toBe(dir);
     expect(data?.roles).toHaveLength(2);
     expect(data?.roles).toEqual(

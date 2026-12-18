@@ -5,6 +5,7 @@ import {
   type Engine,
   EngineError,
   type Grants,
+  type JobFacts,
   type JobResult,
   type JobState,
   type JobStatus,
@@ -155,6 +156,7 @@ export class FakeEngine implements Engine {
       state: job.state,
       provider: job.input.provider,
       model: job.input.model ?? null,
+      cliVersion: null,
       mode: job.input.mode ?? null,
       cwd: job.input.cwd,
       network: job.input.network,
@@ -182,6 +184,14 @@ export class FakeEngine implements Engine {
       typicalMs: null,
       ...job.overrides,
     };
+  }
+
+  /** 지운 작업의 요약. 테스트가 직접 채운다 */
+  readonly archivedJobs: JobFacts[] = [];
+
+  async archived(): Promise<JobFacts[]> {
+    this.assertAvailable();
+    return [...this.archivedJobs];
   }
 
   async recent(since: Date): Promise<JobStatus[]> {
