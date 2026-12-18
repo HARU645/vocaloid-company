@@ -2,6 +2,7 @@
 import * as z from "zod";
 import { EngineError } from "../../engine/types.js";
 import { EVALUATOR_KINDS, GRADES, type GradeEntry } from "../../records/book.js";
+import { knownJobs } from "../../records/jobs.js";
 import {
   currentGrade,
   groupFor,
@@ -50,7 +51,7 @@ export const registerRecordTools: RegisterTools = (server, { engine, records }) 
         };
         await records.append(entry);
         const { entries } = await records.read();
-        const jobs = await engine.recent(new Date(0));
+        const jobs = await knownJobs(engine);
         return {
           recorded: entry,
           job_grade: currentGrade(entries, job_id),
@@ -64,7 +65,7 @@ export const registerRecordTools: RegisterTools = (server, { engine, records }) 
     {
       title: "인사 기록부 보기",
       description:
-        "일꾼별 판정 원자료다. 묶음마다 A·B·C·F 수(일 단위, 외부 평가의 나중 판정), 미평가 수, 채택(job_id로 commit한 일) 수, 자기평가 수, C·F 사유 최근 5개를 준다. group_by는 worker(공급자·모델·CLI 버전·역할), model(공급자·모델), role(역할 = 업무 유형). unevaluated는 판정이 없는 끝난 일이라 소급 평가할 때 고른다. 끝난 지 30일이 지난 작업은 지워지므로 판정이 없으면 세지 않는다. job_id를 넣으면 그 일의 기록 전체를 준다. 점수와 순위는 없다.",
+        "일꾼별 판정 원자료다. 묶음마다 A·B·C·F 수(일 단위, 외부 평가의 나중 판정), 미평가 수, 채택(job_id로 commit한 일) 수, 자기평가 수, C·F 사유 최근 5개를 준다. group_by는 worker(공급자·모델·CLI 버전·역할), model(공급자·모델), role(역할 = 업무 유형). unevaluated는 판정이 없는 끝난 일이라 소급 평가할 때 고른다. 작업 폴더를 지운 오래된 일도 요약으로 남아 미평가에 센다. job_id를 넣으면 그 일의 기록 전체를 준다. 점수와 순위는 없다.",
       inputSchema: z.object({
         group_by: z.enum(["worker", "model", "role"]).default("worker").describe("묶는 기준"),
         role: z.string().min(1).optional().describe("이 역할만"),
@@ -84,7 +85,7 @@ export const registerRecordTools: RegisterTools = (server, { engine, records }) 
             skipped_lines: skipped,
           };
         }
-        const jobs = (await engine.recent(new Date(0))).filter(
+        const jobs = (await knownJobs(engine)).filter(
           (job) =>
             (role === undefined || job.role === role) &&
             (provider === undefined || job.provider === provider),

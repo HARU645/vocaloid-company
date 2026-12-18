@@ -172,6 +172,12 @@ export interface JobStatus {
   typicalMs: number | null;
 }
 
+/** 기록부가 세는 데 쓰는 작업 정보. 지운 작업도 이 모양으로 남는다 */
+export type JobFacts = Pick<
+  JobStatus,
+  "jobId" | "provider" | "model" | "cliVersion" | "role" | "title" | "updatedAt"
+> & { state: JobStatus["state"] };
+
 export interface JobResult {
   jobId: string;
   state: JobState;
@@ -233,6 +239,8 @@ export interface Engine {
   /** 도는 일, 승인을 기다리는 일, since 이후 상태가 바뀐 일 */
   recent(since: Date): Promise<JobStatus[]>;
   result(jobId: string): Promise<JobResult>;
+  /** 오래돼 작업 폴더를 지운 일의 요약. status와 recent로는 더 보이지 않는다 */
+  archived(): Promise<JobFacts[]>;
 }
 
 export type EngineErrorCode = "engine_unavailable" | "job_not_found" | "invalid_input";

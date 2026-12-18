@@ -54,6 +54,16 @@
 - 읽을 때 JSON이 아니거나 형식이 틀린 줄은 건너뛰고 그 수를 `skipped_lines`로 알린다. 나머지 기록은 쓴다.
 - 동시에 두 줄을 쓰다 섞이는 경우는 넘긴다. 판정은 지휘자가 하나씩 남긴다.
 
+## 지운 작업의 요약
+
+엔진은 끝난 지 30일이 지난 작업 폴더를 다음 작업을 시작할 때 지운다. 판정이 없는 작업과 평가 없이 채택된 작업도 분모로 남아야 평가율과 채택률이 부풀지 않는다(2026-12-18 미쿠 지적).
+
+- 엔진이 작업 폴더를 지우기 직전에 `<VOCALOID_HOME>/archive.jsonl`에 요약 한 줄을 덧붙인다: `{jobId, state, provider, model, cliVersion, role, title, updatedAt}`(`JobFacts`).
+- 요약을 쓰지 못하면 그 작업 폴더를 지우지 않는다.
+- `Engine.archived()`가 요약 목록을 돌려준다. 같은 `jobId`가 여러 줄이면 나중 줄을 쓰고, 깨진 줄은 건너뛴다. 파일이 없으면 빈 목록이다.
+- 기록부가 세는 작업 목록은 `engine.recent(new Date(0))`의 남은 작업과 `engine.archived()` 중 남은 작업에 없는 것을 합친 것이다(`knownJobs(engine)`). 미평가와 `unevaluated` 목록도 지운 작업을 포함한다.
+- 이 기능 전에 이미 지운 작업은 되살리지 않는다.
+
 ## `evaluate` 도구
 
 입력:
@@ -68,7 +78,7 @@
 
 - 작업이 `done`, `failed`, `cancelled`일 때만 받는다. 도는 일(`running`, `needs_permission`)은 `invalid_input`으로 거절하고 끝난 뒤 판정하라고 안내한다.
 - 없는 작업은 엔진의 `job_not_found`를 그대로 돌려준다.
-- 끝난 지 30일이 안 된 지난 작업도 판정할 수 있다(소급 평가).
+- 끝난 지 30일이 안 된 지난 작업도 판정할 수 있다(소급 평가). 작업 폴더를 지운 일은 `status`가 `job_not_found`라 판정할 수 없지만 미평가로는 계속 센다.
 - 출력: `recorded`(쓴 줄 그대로), `job_grade`(이 일의 지금 외부 판정, 없으면 `null`), `group`(이 일이 속한 묶음의 요약, `records`의 묶음 한 칸과 같은 모양).
 
 ## 채택 기록
@@ -106,8 +116,7 @@
 | `line` | 아래 형식의 한 줄 |
 | `notes` | 이 묶음의 외부 평가 줄 중 C·F이고 사유가 있는 것, 최근 것부터 5개. 나중에 다른 판정으로 바뀐 줄도 남는다. `{job_id, grade, by, comment, at}` |
 
-- 판정과 채택은 기록 줄의 `job`으로 묶는다. 미평가는 지금 남아 있는 작업 정보로 묶는다.
-- 끝난 지 30일이 지나 지워진 작업은 판정이 없으면 어디에도 세지 않는다. 그래서 미평가 수는 "남은 기록 기준"이다.
+- 판정과 채택은 기록 줄의 `job`으로 묶는다. 미평가는 `knownJobs`의 작업 정보로 묶는다.
 - 판정, 미평가, 채택이 모두 0인 묶음은 내지 않는다.
 
 ### 한 줄 형식
@@ -131,7 +140,7 @@ A 8 · B 3 · C 1 · F 0 | 평가 12건 · 미평가 5건 · 채택 9건
   - `unevaluated_count`: 그 전체 수.
   - `skipped_lines`: 읽지 못한 기록 줄 수.
 - `role`, `provider`를 넣으면 그 값의 묶음과 미평가 목록만 낸다.
-- 작업 목록은 `engine.recent(new Date(0))`로 얻는다. 끝난 일의 시각은 `updatedAt`이다.
+- 작업 목록은 `knownJobs(engine)`이다. 끝난 일의 시각은 `updatedAt`이다.
 
 ## `roles` 도구
 
@@ -142,6 +151,8 @@ A 8 · B 3 · C 1 · F 0 | 평가 12건 · 미평가 5건 · 채택 9건
 ## 엔진 인터페이스
 
 `JobStatus`에 `cliVersion: string | null`을 더한다. `JobRecord.cliVersion` 값이다.
+
+`JobFacts` 타입과 `Engine.archived(): Promise<JobFacts[]>`를 더한다. `src/records/`의 요약 함수는 `JobStatus` 대신 `JobFacts`를 받는다.
 
 ## 서버 안내문
 
@@ -156,6 +167,8 @@ A 8 · B 3 · C 1 · F 0 | 평가 12건 · 미평가 5건 · 채택 9건
 | --- | --- |
 | `src/records/book.ts` | `RecordBook(home)`의 `path`, `append(entry)`, `read()` → `{entries, skipped}`. `recordsPath(home)`. 타입 `RecordEntry`, `GradeEntry`, `AdoptedEntry`, `JobSnapshot`, `Grade` |
 | `src/records/summary.ts` | `jobSnapshot(status)` → `JobSnapshot`. `currentGrade(entries, jobId)` → 외부 판정 줄 또는 `null`. `summarize(entries, jobs, {groupBy, role?, provider?})` → 묶음 목록. `unevaluatedJobs(entries, jobs)`. `formatLine(group)`. `roleRecord(entries, jobs, {name, provider, model})` → 한 줄 |
+| `src/records/jobs.ts` | `knownJobs(engine)` |
+| `src/engine/local/archive.ts` | `archivePath(home)`, `factsOf(job, state)`, `archiveJob(home, facts)`, `readArchive(home)` |
 | `src/mcp/tools/records.ts` | `registerRecordTools` (`evaluate`, `records`) |
 
 `RecordBook`은 `ToolContext`에 `records`로 넣는다. `src/records/`는 엔진 인터페이스(`src/engine/types.ts`)와 파일 도우미만 안다.
@@ -168,4 +181,5 @@ A 8 · B 3 · C 1 · F 0 | 평가 12건 · 미평가 5건 · 채택 9건
 - 요약: 세 가지 `group_by`, 미평가 계산(`cancelled`와 도는 일 제외), 작업 폴더가 지워진 판정도 묶임, 채택은 일 단위 한 번, `notes` 5개 제한과 C·F만, 빈 묶음 숨기기, 한 줄 형식(자기평가 꼬리, `기록 없음`).
 - `records`: `job_id` 보기, `role`·`provider` 거르기, `unevaluated` 20개 제한과 순서.
 - `commit`: `job_id` 커밋은 채택 기록, `cwd` 커밋과 push만 하는 호출은 기록 안 함, 기록 실패해도 커밋 결과 유지.
+- 지운 작업: 오래된 작업을 지울 때 `archive.jsonl`에 요약이 남음, 요약을 못 쓰면 지우지 않음, `archived()`의 중복과 깨진 줄, 지운 작업이 미평가 수와 `unevaluated`에 들어감, 남은 작업과 겹치면 한 번만 셈.
 - `roles`: `record` 칸, 다른 모델의 같은 역할은 세지 않음, 기록을 못 읽으면 `null`.

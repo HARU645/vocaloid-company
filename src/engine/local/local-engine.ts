@@ -11,6 +11,7 @@ import {
   type Engine,
   EngineError,
   type Grants,
+  type JobFacts,
   type JobResult,
   type JobStatus,
   type ModeCheck,
@@ -19,6 +20,7 @@ import {
   type UsageQuery,
   type UsageReport,
 } from "../types.js";
+import { archiveJob, factsOf, readArchive } from "./archive.js";
 import type { WorkerDriver } from "./driver.js";
 import { typicalMs } from "./durations.js";
 import { elapsedMs, judgeHealth } from "./health.js";
@@ -243,6 +245,10 @@ export class LocalEngine implements Engine {
     return list;
   }
 
+  archived(): Promise<JobFacts[]> {
+    return readArchive(this.store.home);
+  }
+
   async result(jobId: string): Promise<JobResult> {
     const { state } = await this.read(jobId);
     return {
@@ -325,6 +331,9 @@ export class LocalEngine implements Engine {
         const latest = await this.store.readState(jobId);
         if (!latest || latest.state === "running" || !(Date.parse(latest.updatedAt) < limit))
           continue;
+        const job = await this.store.readJob(jobId);
+        // 요약을 남기지 못하면 지우지 않는다. 기록부의 분모가 조용히 줄기 때문이다.
+        if (job) await archiveJob(this.store.home, factsOf(job, latest));
         await this.store.remove(jobId);
       } finally {
         await lock.release();

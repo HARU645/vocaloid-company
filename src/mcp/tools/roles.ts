@@ -1,7 +1,8 @@
 // 역할 목록 도구.
 import * as z from "zod";
-import type { Engine, JobStatus } from "../../engine/types.js";
+import type { Engine, JobFacts } from "../../engine/types.js";
 import type { RecordBook, RecordEntry } from "../../records/book.js";
+import { knownJobs } from "../../records/jobs.js";
 import { roleRecord } from "../../records/summary.js";
 import { loadRoles, type RoleSet } from "../../roles/roles.js";
 import { noticesField, run } from "../tool-result.js";
@@ -87,9 +88,9 @@ async function checkRoleModes(engine: Engine, set: RoleSet): Promise<CheckedRole
 async function readHistory(
   engine: Engine,
   records: RecordBook,
-): Promise<{ entries: RecordEntry[]; jobs: JobStatus[] } | null> {
+): Promise<{ entries: RecordEntry[]; jobs: JobFacts[] } | null> {
   try {
-    const [{ entries }, jobs] = await Promise.all([records.read(), engine.recent(new Date(0))]);
+    const [{ entries }, jobs] = await Promise.all([records.read(), knownJobs(engine)]);
     return { entries, jobs };
   } catch {
     return null;

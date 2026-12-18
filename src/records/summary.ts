@@ -1,5 +1,5 @@
 // 기록부 요약. 저장하지 않고 부를 때마다 기록 줄과 남은 작업 목록에서 계산한다.
-import type { JobStatus } from "../engine/types.js";
+import type { JobFacts } from "../engine/types.js";
 import { GRADES, type Grade, type GradeEntry, type JobSnapshot, type RecordEntry } from "./book.js";
 
 export type GroupBy = "worker" | "model" | "role";
@@ -29,7 +29,7 @@ export interface UnevaluatedJob {
   role: string | null;
   provider: string;
   model: string | null;
-  state: JobStatus["state"];
+  state: JobFacts["state"];
   finished_at: string | null;
 }
 
@@ -41,7 +41,7 @@ export interface SummaryFilter {
 
 const MAX_NOTES = 5;
 
-export function jobSnapshot(status: JobStatus): JobSnapshot {
+export function jobSnapshot(status: JobFacts): JobSnapshot {
   return {
     provider: status.provider,
     model: status.model,
@@ -67,14 +67,14 @@ export function currentGrade(entries: readonly RecordEntry[], jobId: string): Gr
   return latestGrades(entries, false).get(jobId) ?? null;
 }
 
-function isFinished(job: JobStatus): boolean {
+function isFinished(job: JobFacts): boolean {
   return job.state === "done" || job.state === "failed";
 }
 
 /** 외부 판정이 없는 끝난 일. 최근 끝난 것부터. */
 export function unevaluatedJobs(
   entries: readonly RecordEntry[],
-  jobs: readonly JobStatus[],
+  jobs: readonly JobFacts[],
 ): UnevaluatedJob[] {
   const graded = latestGrades(entries, false);
   return jobs
@@ -120,7 +120,7 @@ interface Tally {
 
 export function summarize(
   entries: readonly RecordEntry[],
-  jobs: readonly JobStatus[],
+  jobs: readonly JobFacts[],
   filter: SummaryFilter,
 ): GroupSummary[] {
   const accepts = (job: JobSnapshot) =>
@@ -223,7 +223,7 @@ export function formatLine(
 /** same을 만족하는 기록과 작업만 한 묶음으로 센다. 없으면 null. */
 function onlyGroup(
   entries: readonly RecordEntry[],
-  jobs: readonly JobStatus[],
+  jobs: readonly JobFacts[],
   same: (job: JobSnapshot) => boolean,
   groupBy: GroupBy,
 ): GroupSummary | null {
@@ -238,7 +238,7 @@ function onlyGroup(
 /** 이 작업과 공급자, 모델, CLI 버전, 역할이 모두 같은 묶음. */
 export function groupFor(
   entries: readonly RecordEntry[],
-  jobs: readonly JobStatus[],
+  jobs: readonly JobFacts[],
   job: JobSnapshot,
 ): GroupSummary | null {
   const key = JSON.stringify(keyOf(job, "worker"));
@@ -253,7 +253,7 @@ export function groupFor(
 /** 역할 이름, 공급자, 모델이 모두 같은 일만 센다. CLI 버전은 합친다. */
 export function roleRecord(
   entries: readonly RecordEntry[],
-  jobs: readonly JobStatus[],
+  jobs: readonly JobFacts[],
   role: { name: string; provider: string; model: string | null },
 ): string {
   const same = (job: JobSnapshot) =>
