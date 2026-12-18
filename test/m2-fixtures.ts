@@ -17,7 +17,9 @@ export async function temporaryDir() {
 
 export async function connectTools(engine: Engine, options: ServerOptions) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createServer(engine, options).connect(serverSide);
+  // 실제 홈의 기록부를 읽지 않도록 회사 폴더를 따로 둔다.
+  const companyHome = options.companyHome ?? (await temporaryDir());
+  await createServer(engine, { ...options, companyHome }).connect(serverSide);
   const client = new Client({ name: "m2-test", version: "0.0.0" });
   onTestFinished(() => client.close());
   await client.connect(clientSide);
