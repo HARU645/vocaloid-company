@@ -7,6 +7,7 @@ import { recordDuration } from "./durations.js";
 import { InboxWatcher } from "./inbox-watcher.js";
 import type { InboxEntry, JobRecord, JobStateFile, JobStore } from "./job-store.js";
 import { acquireLock } from "./lock.js";
+import { type NoticePolicy, notifyFinished, type SendNotice, TurnNotices } from "./notices.js";
 import { StateWriter } from "./state-writer.js";
 import { TurnWatch } from "./turn-watch.js";
 
@@ -25,11 +26,15 @@ export interface RunnerOptions {
   approvalTimeoutMs?: number;
   /** 하루에게 알린다. 채널과 설정은 엔진 밖에서 정한다. 실패는 던지지 않고 돌려준다 */
   notify?: SendNotice;
+  /** 승인 요청과 끝난 턴을 이만큼 기다렸다가 지휘자가 처리하지 않았을 때만 알린다. 생략하면 바로 알린다 */
+  noticeGraceMs?: number;
+  /** 함께 맡긴 일을 다 끝난 뒤 한 번에 알린다. 생략하면 true */
+  groupBatches?: boolean;
   /** 생존 신호와 멈춤 판정 간격. 생략하면 30초 */
   heartbeatMs?: number;
 }
 
-export type SendNotice = (notice: JobNotice) => Promise<{ channel: string; detail: string }[]>;
+export type { SendNotice };
 
 export async function runJob(
   store: JobStore,
@@ -39,21 +44,32 @@ export async function runJob(
 ): Promise<void> {
   const job = await store.readJob(jobId);
   if (!job) return;
+  const policy: NoticePolicy = {
+    notify: options.notify,
+    graceMs: options.noticeGraceMs ?? 0,
+    groupBatches: options.groupBatches ?? true,
+  };
+  let last: JobStateFile | null = null;
   for (;;) {
     const lock = await acquireLock(jobId);
-    if (!lock) return;
+    if (!lock) break;
     try {
       await recover(store, job);
       let continuing = false;
-      while (await runNextTurn(store, job, drivers, options, continuing)) {
+      for (;;) {
+        const turn = await runNextTurn(store, job, drivers, options, policy, continuing);
+        if (turn === null) break;
+        last = turn.final;
         continuing = true;
       }
     } finally {
       await lock.release();
     }
     // 마지막 확인과 잠금 해제 사이에 들어온 지시는 서버가 "잠겨 있다"고 보고 지나쳤을 수 있다.
-    if (!(await store.inbox(jobId)).some((e) => e.kind === "prompt")) return;
+    if (!(await store.inbox(jobId)).some((e) => e.kind === "prompt")) break;
   }
+  // 앞 턴은 지휘자가 이어서 시켰으므로 마지막 턴만 알린다.
+  if (last) await notifyFinished(store, job, last, policy);
 }
 
 export function initialState(job: JobRecord): JobStateFile {
@@ -92,19 +108,20 @@ async function recover(store: JobStore, job: JobRecord): Promise<void> {
   await store.archive(job.id, state.taken);
 }
 
-/** 턴 하나를 돌린다. 돌릴 지시가 없으면 false. */
+/** 턴 하나를 돌린다. 돌릴 지시가 없으면 null. final은 끝난 턴의 상태다. */
 async function runNextTurn(
   store: JobStore,
   job: JobRecord,
   drivers: readonly WorkerDriver[],
   options: RunnerOptions,
+  policy: NoticePolicy,
   continuing: boolean,
-): Promise<boolean> {
+): Promise<{ final: JobStateFile } | null> {
   const previous = (await store.readState(job.id)) ?? initialState(job);
   const entries = await store.inbox(job.id);
   const prompts = await applyCancels(store, job, previous, entries);
   await archiveAnswers(store, job.id, entries);
-  if (prompts.length === 0) return false;
+  if (prompts.length === 0) return null;
 
   const texts = await Promise.all(
     prompts.map(async (name) => {
@@ -140,7 +157,7 @@ async function runNextTurn(
   const driver = drivers.find((d) => d.provider === job.provider);
   const controller = new AbortController();
   const writer = new StateWriter(store, job.id, state);
-  const notices = new Notices(store, job, options.notify);
+  const notices = new TurnNotices(store, job, policy);
   const desk = new ApprovalDesk({
     timeoutMs: options.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS,
     save: async (approvals, decisions) => {
@@ -151,7 +168,14 @@ async function runNextTurn(
         decisions: [...decisionsBefore, ...decisions],
         ...(asking ? { notified: addEvent(before.notified, "needs_permission") } : {}),
       });
-      if (asking) notices.send("needs_permission", writer.current());
+      if (asking) {
+        // 그 사이 새 요청이 와서 남아 있어도 알린다. 그 요청은 따로 알리지 않기 때문이다.
+        notices.sendUnlessHandled(
+          "needs_permission",
+          () => writer.current(),
+          () => (writer.current().approvals ?? []).length === 0,
+        );
+      }
     },
   });
   const watch = new TurnWatch({
@@ -232,7 +256,6 @@ async function runNextTurn(
   await store.writeState(job.id, final);
   await store.archive(job.id, final.taken);
   await archiveAnswers(store, job.id, await store.inbox(job.id));
-  if (finished) notices.send(finished, final);
   if (final.state === "done") {
     await recordDuration(store.home, {
       provider: job.provider,
@@ -242,7 +265,7 @@ async function runNextTurn(
     }).catch(() => undefined);
   }
   await notices.settle();
-  return true;
+  return { final };
 }
 
 function addEvent(
@@ -250,51 +273,6 @@ function addEvent(
   event: JobNotice["event"],
 ): JobNotice["event"][] {
   return [...new Set([...(list ?? []), event])];
-}
-
-/** 턴 하나의 알림. 보내는 동안 다음 일을 막지 않고, 턴이 끝날 때 모두 끝나기를 기다린다. */
-class Notices {
-  private readonly sending: Promise<void>[] = [];
-
-  constructor(
-    private readonly store: JobStore,
-    private readonly job: JobRecord,
-    private readonly notify: SendNotice | undefined,
-  ) {}
-
-  send(event: JobNotice["event"], state: JobStateFile): void {
-    const { notify } = this;
-    if (!notify) return;
-    const at = new Date().toISOString();
-    const started = Date.parse(state.turnStartedAt ?? at);
-    const notice: JobNotice = {
-      event,
-      jobId: this.job.id,
-      provider: this.job.provider,
-      role: this.job.role ?? null,
-      title: this.job.title,
-      elapsedMs: Math.max(0, Date.parse(at) - started),
-      error: event === "failed" ? state.error : null,
-      lastActivityAt: state.progress.lastActivityAt,
-      at,
-    };
-    this.sending.push(
-      notify(notice)
-        .catch((error: unknown) => [
-          { channel: "notify", detail: error instanceof Error ? error.name : "error" },
-        ])
-        .then(async (failures) => {
-          for (const { channel, detail } of failures) {
-            const line = JSON.stringify({ notify_error: { at, channel, event, detail } });
-            await this.store.appendEvent(this.job.id, line).catch(() => undefined);
-          }
-        }),
-    );
-  }
-
-  async settle(): Promise<void> {
-    await Promise.all(this.sending);
-  }
 }
 
 function finishTurn(

@@ -118,6 +118,8 @@ describe("readNotifyConfig", () => {
         toast: false,
         events: new Set(["failed"]),
         quietUnderMs: 0,
+        seenGraceMs: 90_000,
+        groupBatches: true,
       },
     });
   });

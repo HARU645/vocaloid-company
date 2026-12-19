@@ -96,6 +96,7 @@ export class LocalEngine implements Engine {
       systemPrompt: input.systemPrompt ?? null,
       title: input.title ?? null,
       role: input.role ?? null,
+      batch: input.batch ?? null,
       cliVersion: cli.version,
       createdAt: new Date().toISOString(),
       grants,
@@ -251,6 +252,10 @@ export class LocalEngine implements Engine {
 
   async result(jobId: string): Promise<JobResult> {
     const { state } = await this.read(jobId);
+    if (state.state !== "running") {
+      // 못 남기면 알림이 한 번 더 갈 뿐이다.
+      await this.store.markCollected(jobId, state.updatedAt).catch(() => undefined);
+    }
     return {
       jobId,
       state: visible(state).state,
