@@ -34,6 +34,8 @@ export interface JobRecord {
   title: string | null;
   /** 역할로 맡긴 일의 역할 이름. M14 이전 작업에는 없다 */
   role?: string | null;
+  /** 한 번에 함께 맡긴 일의 묶음 ID. 알림을 묶는 데 쓴다. 따로 맡긴 일과 M17 이전 작업에는 없다 */
+  batch?: string | null;
   cliVersion: string | null;
   createdAt: string;
   /** 맡길 때 열어 준 것 */
@@ -194,6 +196,27 @@ export class JobStore {
           if (!isMissing(error)) throw error;
         },
       );
+    }
+  }
+
+  /** 지휘자가 끝난 턴의 결과를 받아 갔다고 남긴다. 그 턴의 updatedAt으로 어느 턴인지 가린다. */
+  markCollected(jobId: string, updatedAt: string): Promise<void> {
+    return writeJson(join(this.dir(jobId), "collected.json"), { updatedAt });
+  }
+
+  async collectedTurn(jobId: string): Promise<string | null> {
+    const seen = await readJson<{ updatedAt?: string }>(join(this.dir(jobId), "collected.json"));
+    return seen?.updatedAt ?? null;
+  }
+
+  /** 이름 하나를 한 번만 차지한다. 여러 실행기가 같은 알림을 한 번만 보내게 할 때 쓴다. */
+  async claim(jobId: string, name: string): Promise<boolean> {
+    try {
+      await writeFile(join(this.dir(jobId), `${name}.claim`), "", { flag: "wx" });
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
     }
   }
 

@@ -14,7 +14,13 @@ export interface NoticeText {
   body: string;
 }
 
+const STATE: Record<NonNullable<JobNotice["group"]>[number]["state"], string> = {
+  done: "완료",
+  failed: "실패",
+};
+
 export function formatNotice(notice: JobNotice): NoticeText {
+  if (notice.group && notice.group.length > 1) return formatGroup(notice, notice.group);
   const name = notice.title ?? notice.role ?? notice.provider;
   const who = notice.role ? `${notice.provider}, ${notice.role}` : notice.provider;
   const lines = [`${who} · ${formatDuration(notice.elapsedMs)} · ${notice.jobId}`];
@@ -25,6 +31,21 @@ export function formatNotice(notice: JobNotice): NoticeText {
     lines.push(`마지막 모델 활동 ${Math.max(0, Math.floor(idle / 60_000))}분 전`);
   }
   return { title: `${LABEL[notice.event]} ${name}`, body: lines.join("\n") };
+}
+
+/** 함께 맡긴 일 여럿. 일마다 한 줄. */
+function formatGroup(notice: JobNotice, group: NonNullable<JobNotice["group"]>): NoticeText {
+  const titles = [...new Set(group.map((m) => m.title ?? m.role ?? m.provider))];
+  const name = titles.length === 1 ? titles[0] : `${titles[0]} 외`;
+  const failed = group.filter((m) => m.state === "failed").length;
+  const count = failed ? `${group.length}건 중 ${failed}건 실패` : `${group.length}건`;
+  const lines = group.map((m) => {
+    const who = m.role ? `${m.provider}, ${m.role}` : m.provider;
+    const label = titles.length === 1 ? who : `${m.title ?? who} (${who})`;
+    return `${label} · ${STATE[m.state]}`;
+  });
+  lines.push(`가장 오래 걸린 일 ${formatDuration(notice.elapsedMs)}`);
+  return { title: `${LABEL[notice.event]} ${name} ${count}`, body: lines.join("\n") };
 }
 
 /** 45초, 11분 23초, 1시간 2분. */

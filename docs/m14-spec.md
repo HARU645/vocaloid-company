@@ -34,7 +34,9 @@
   "discord_webhook_url": "https://discord.com/api/webhooks/…",
   "toast": true,
   "events": ["done", "failed", "needs_permission", "stalled"],
-  "quiet_under_seconds": 120
+  "quiet_under_seconds": 120,
+  "seen_grace_seconds": 90,
+  "group_batches": true
 }
 ```
 
@@ -44,10 +46,12 @@
 | `toast` | `true` | Windows에서 토스트를 띄운다. Windows가 아니면 무시한다 |
 | `events` | 네 가지 모두 | 보낼 이벤트 |
 | `quiet_under_seconds` | `120` | 턴이 이보다 짧게 끝난 완료와 실패는 보내지 않는다. 지휘자가 `wait`로 지켜보는 짧은 일까지 폰을 울리지 않기 위해서다. 0이면 모두 보낸다 |
+| `seen_grace_seconds` | `90` | M17. 승인 요청과 끝난 일을 이만큼 기다렸다가, 지휘자가 그 사이 답하지 않았거나 결과(`wait`, `gather`, `result`)를 받아 가지 않았을 때만 보낸다. 0이면 바로 보낸다. 0~600 |
+| `group_batches` | `true` | M17. `assign_many`와 `assign_same`으로 함께 맡긴 일은 모두 끝난 뒤 받아 가지 않은 일만 한 번에 보낸다 |
 
 - 파일이 없으면 아무것도 보내지 않고 기록도 남기지 않는다.
 - 파일을 읽지 못하거나 형식이 틀리면 보내지 않고, 그 작업의 `events.jsonl`에 `notify_error` 한 줄을 남긴다. 일은 계속한다.
-- 실행기는 알림을 보낼 때마다 파일을 새로 읽는다. 하루가 파일을 고치면 다음 알림부터 바로 적용된다.
+- 실행기는 알림을 보낼 때마다 파일을 새로 읽는다. 하루가 파일을 고치면 다음 알림부터 바로 적용된다. `seen_grace_seconds`와 `group_batches`만 실행기가 시작할 때 읽으므로 다음에 맡긴 일부터 적용된다.
 
 ## 이벤트와 시점
 

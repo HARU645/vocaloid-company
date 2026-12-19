@@ -1,4 +1,5 @@
 // 일을 맡기는 도구. 하나, 서로 다른 여러 일, 같은 일 여러 명.
+import { randomUUID } from "node:crypto";
 import * as z from "zod";
 import type { Engine, NetworkGrant } from "../../engine/types.js";
 import { FINDINGS_INSTRUCTION } from "../../review/findings.js";
@@ -126,10 +127,12 @@ function startAll(
   items: readonly AssignItem[],
   roles: RoleSet | null,
 ): Promise<StartOutcome[]> {
+  // 함께 맡긴 일은 알림을 한 번에 받는다.
+  const batch = items.length > 1 ? randomUUID() : undefined;
   return Promise.all(
     items.map(async (item, index): Promise<StartOutcome> => {
       try {
-        const startInput = toStartInput(item, roles);
+        const startInput = { ...toStartInput(item, roles), ...(batch ? { batch } : {}) };
         const { jobId } = await engine.start(startInput);
         return {
           index,

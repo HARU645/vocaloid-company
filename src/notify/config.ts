@@ -15,6 +15,8 @@ const schema = z.object({
   toast: z.boolean().default(true),
   events: z.array(z.enum(NOTIFY_EVENTS)).default([...NOTIFY_EVENTS]),
   quiet_under_seconds: z.number().min(0).default(120),
+  seen_grace_seconds: z.number().min(0).max(600).default(90),
+  group_batches: z.boolean().default(true),
 });
 
 export interface NotifyConfig {
@@ -22,6 +24,9 @@ export interface NotifyConfig {
   toast: boolean;
   events: ReadonlySet<JobNotice["event"]>;
   quietUnderMs: number;
+  /** 승인 요청과 끝난 일을 이만큼 기다렸다가 지휘자가 처리하지 않았을 때만 보낸다 */
+  seenGraceMs: number;
+  groupBatches: boolean;
 }
 
 export type ConfigRead =
@@ -64,6 +69,8 @@ export async function readNotifyConfig(home: string): Promise<ConfigRead> {
       toast: value.toast,
       events: new Set(value.events),
       quietUnderMs: value.quiet_under_seconds * 1000,
+      seenGraceMs: value.seen_grace_seconds * 1000,
+      groupBatches: value.group_batches,
     },
   };
 }

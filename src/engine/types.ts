@@ -31,6 +31,8 @@ export interface StartJobInput {
   title?: string;
   /** 역할로 맡겼으면 역할 이름. 알림과 보통 걸리는 시간을 나누는 데 쓴다 */
   role?: string;
+  /** assign_many나 assign_same으로 함께 맡긴 일의 묶음 ID. 같은 묶음은 다 끝난 뒤 한 번에 알린다 */
+  batch?: string;
   /** 열어 줄 도메인. 꺼짐은 { domains: [] }. 공급자가 이 권한을 지킬 수 없으면 start가 invalid_input으로 거절한다 */
   network: NetworkGrant;
 }
@@ -145,6 +147,16 @@ export interface JobNotice {
   error: string | null;
   lastActivityAt: string | null;
   at: string;
+  /** 함께 맡긴 일 여럿을 한 번에 알릴 때 각 일. 일 하나만 알리면 없다 */
+  group?: GroupMember[];
+}
+
+export interface GroupMember {
+  jobId: string;
+  provider: string;
+  role: string | null;
+  title: string | null;
+  state: "done" | "failed";
 }
 
 export interface JobStatus {
@@ -249,6 +261,7 @@ export interface Engine {
   status(jobId: string): Promise<JobStatus>;
   /** 도는 일, 승인을 기다리는 일, since 이후 상태가 바뀐 일 */
   recent(since: Date): Promise<JobStatus[]>;
+  /** 끝난 일이면 지휘자가 결과를 받아 갔다고 남긴다. 받아 간 일은 알리지 않는다 */
   result(jobId: string): Promise<JobResult>;
   /** 오래돼 작업 폴더를 지운 일의 요약. status와 recent로는 더 보이지 않는다 */
   archived(): Promise<JobFacts[]>;
