@@ -49,7 +49,7 @@ export async function runJob(
     graceMs: options.noticeGraceMs ?? 0,
     groupBatches: options.groupBatches ?? true,
   };
-  let finished: JobStateFile | null = null;
+  let last: JobStateFile | null = null;
   for (;;) {
     const lock = await acquireLock(jobId);
     if (!lock) break;
@@ -59,7 +59,7 @@ export async function runJob(
       for (;;) {
         const turn = await runNextTurn(store, job, drivers, options, policy, continuing);
         if (turn === null) break;
-        finished = turn.finished;
+        last = turn.final;
         continuing = true;
       }
     } finally {
@@ -69,7 +69,7 @@ export async function runJob(
     if (!(await store.inbox(jobId)).some((e) => e.kind === "prompt")) break;
   }
   // 앞 턴은 지휘자가 이어서 시켰으므로 마지막 턴만 알린다.
-  if (finished) await notifyFinished(store, job, finished, policy);
+  if (last) await notifyFinished(store, job, last, policy);
 }
 
 export function initialState(job: JobRecord): JobStateFile {
@@ -108,7 +108,7 @@ async function recover(store: JobStore, job: JobRecord): Promise<void> {
   await store.archive(job.id, state.taken);
 }
 
-/** 턴 하나를 돌린다. 돌릴 지시가 없으면 null. finished는 done이나 failed로 끝난 턴의 상태다. */
+/** 턴 하나를 돌린다. 돌릴 지시가 없으면 null. final은 끝난 턴의 상태다. */
 async function runNextTurn(
   store: JobStore,
   job: JobRecord,
@@ -116,7 +116,7 @@ async function runNextTurn(
   options: RunnerOptions,
   policy: NoticePolicy,
   continuing: boolean,
-): Promise<{ finished: JobStateFile | null } | null> {
+): Promise<{ final: JobStateFile } | null> {
   const previous = (await store.readState(job.id)) ?? initialState(job);
   const entries = await store.inbox(job.id);
   const prompts = await applyCancels(store, job, previous, entries);
@@ -169,11 +169,11 @@ async function runNextTurn(
         ...(asking ? { notified: addEvent(before.notified, "needs_permission") } : {}),
       });
       if (asking) {
-        const ids = approvals.map((a) => a.id);
+        // 그 사이 새 요청이 와서 남아 있어도 알린다. 그 요청은 따로 알리지 않기 때문이다.
         notices.sendUnlessHandled(
           "needs_permission",
           () => writer.current(),
-          () => !(writer.current().approvals ?? []).some((a) => ids.includes(a.id)),
+          () => (writer.current().approvals ?? []).length === 0,
         );
       }
     },
@@ -265,7 +265,7 @@ async function runNextTurn(
     }).catch(() => undefined);
   }
   await notices.settle();
-  return { finished: finished ? final : null };
+  return { final };
 }
 
 function addEvent(

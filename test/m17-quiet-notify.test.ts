@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JobRecord } from "../src/engine/local/job-store.js";
+import { initialState } from "../src/engine/local/runner.js";
 import type { JobNotice } from "../src/engine/types.js";
 import { readNotifyConfig } from "../src/notify/config.js";
 import { formatNotice } from "../src/notify/message.js";
@@ -16,6 +17,7 @@ import {
   done,
   gate,
   pending,
+  sleep,
   type World,
   world,
 } from "./m9-fixtures.js";
@@ -269,5 +271,69 @@ describe("notify.json timing fields", () => {
       0,
       false,
     ]);
+  });
+});
+
+describe("review fixes", () => {
+  it("measures a finished turn without the grace time", async () => {
+    const notify = notifySpy();
+    const w = await world({ runner: { notify, noticeGraceMs: GRACE } });
+    await w.start();
+    await w.finished();
+    expect(notify.mock.calls[0]?.[0].elapsedMs).toBeLessThan(GRACE);
+  });
+
+  it("still notifies when a later request is pending after the first was answered", async () => {
+    const notify = notifySpy();
+    const w = await world({ runner: { notify, noticeGraceMs: GRACE } });
+    const second = gate();
+    w.driver.runTurn.mockImplementationOnce(async ({ requestApproval }) => {
+      await Promise.all([
+        requestApproval(commandRequest),
+        (async () => {
+          await sleep(30);
+          await requestApproval(commandRequest);
+          second.open();
+        })(),
+      ]);
+      return done;
+    });
+    const id = await w.start();
+    const both = await pending(w.engine, id, 2);
+    const [first] = both;
+    await w.engine.answer(id, { requestId: first?.id ?? "", decision: "allow", reason: null });
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(notify.mock.calls[0]?.[0].event).toBe("needs_permission");
+    const [left] = await pending(w.engine, id, 1);
+    await w.engine.answer(id, { requestId: left?.id ?? "", decision: "allow", reason: null });
+    await second.ready;
+    await w.finished();
+  });
+
+  it("reports the members left waiting when the last member is cancelled", async () => {
+    const notify = notifySpy();
+    const w = await world({ runner: { notify } });
+    const batch = randomUUID();
+    const a = await seedBatch(w, batch, "리뷰 A");
+    const b = await seedBatch(w, batch, "리뷰 B");
+    await w.run(a);
+    expect(notify).not.toHaveBeenCalled();
+    w.driver.runTurn.mockResolvedValueOnce({ ...done, outcome: "cancelled", text: null });
+    await w.run(b);
+    expect(notify.mock.calls.map(([n]) => [n.event, n.jobId])).toEqual([["done", a]]);
+  });
+
+  it("does not wait for a member whose runner died", async () => {
+    const notify = notifySpy();
+    const w = await world({ runner: { notify } });
+    const batch = randomUUID();
+    const a = await seedBatch(w, batch, "리뷰 A");
+    const b = await seedBatch(w, batch, "리뷰 B");
+    const job = await w.store.readJob(b);
+    if (!job) throw new Error("job.json이 없습니다");
+    // 실행기 없이 running으로 남은 상태. 잠금이 없다.
+    await w.store.writeState(b, { ...initialState(job), turnStartedAt: new Date().toISOString() });
+    await w.run(a);
+    expect(notify.mock.calls.map(([n]) => n.jobId)).toEqual([a]);
   });
 });

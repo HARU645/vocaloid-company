@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import type { GroupMember, JobNotice } from "../types.js";
 import type { JobRecord, JobStateFile, JobStore } from "./job-store.js";
+import { isLocked } from "./lock.js";
 
 export type SendNotice = (notice: JobNotice) => Promise<{ channel: string; detail: string }[]>;
 
@@ -55,7 +56,7 @@ export class TurnNotices {
 }
 
 /**
- * 끝난 턴을 알린다. 실행기가 잠금을 놓은 뒤에 불러야 기다리는 동안 들어온 새 지시가 막히지 않는다.
+ * 끝난 턴을 알린다. 중단된 턴은 그 일은 알리지 않고, 묶음이면 먼저 끝나 이 일을 기다리던 다른 일을 알린다. 실행기가 잠금을 놓은 뒤에 불러야 기다리는 동안 들어온 새 지시가 막히지 않는다.
  * 그 사이 다음 턴이 시작됐거나 지휘자가 결과를 받아 갔으면 보내지 않는다.
  */
 export async function notifyFinished(
@@ -65,19 +66,24 @@ export async function notifyFinished(
   policy: NoticePolicy,
 ): Promise<void> {
   const { notify } = policy;
-  if (!notify || (finished.state !== "done" && finished.state !== "failed")) return;
+  const reportable = finished.state === "done" || finished.state === "failed";
+  const grouped = Boolean(job.batch) && policy.groupBatches;
+  if (!notify || finished.state === "running" || (!reportable && !grouped)) return;
   if (policy.graceMs > 0) await new Promise((resolve) => setTimeout(resolve, policy.graceMs));
   const latest = await store.readState(job.id).catch(() => null);
   if (latest?.updatedAt !== finished.updatedAt) return;
 
-  if (!job.batch || !policy.groupBatches) {
-    if (await collected(store, job.id, finished)) return;
-    await deliver(store, job.id, notify, noticeOf(job, finished.state, finished));
+  if (!job.batch || !grouped) {
+    const { state } = finished;
+    if ((state !== "done" && state !== "failed") || (await collected(store, job.id, finished)))
+      return;
+    await deliver(store, job.id, notify, noticeOf(job, state, finished));
     return;
   }
   const members = await batchMembers(store, job.batch);
-  // 아직 도는 일이 있으면 그 일이 끝날 때 함께 알린다.
-  if (!members || members.some((m) => m.state.state === "running")) return;
+  // 아직 도는 일이 있으면 그 일이 끝날 때 함께 알린다. 실행기가 죽어 running으로 남은 일은 기다리지 않는다.
+  if (!members) return;
+  for (const m of members) if (m.state.state === "running" && (await isLocked(m.job.id))) return;
   const unseen: Member[] = [];
   for (const member of members) {
     const { state } = member.state;
@@ -126,13 +132,15 @@ async function collected(store: JobStore, jobId: string, state: JobStateFile): P
 function noticeOf(job: JobRecord, event: JobNotice["event"], state: JobStateFile): JobNotice {
   const at = new Date().toISOString();
   const started = Date.parse(state.turnStartedAt ?? at);
+  // 끝난 턴은 기다린 시간을 빼고 턴 길이만 잰다. quiet_under_seconds가 이 값을 본다.
+  const end = event === "done" || event === "failed" ? Date.parse(state.updatedAt) : Date.parse(at);
   return {
     event,
     jobId: job.id,
     provider: job.provider,
     role: job.role ?? null,
     title: job.title,
-    elapsedMs: Math.max(0, Date.parse(at) - started),
+    elapsedMs: Math.max(0, end - started),
     error: event === "failed" ? state.error : null,
     lastActivityAt: state.progress.lastActivityAt,
     at,
